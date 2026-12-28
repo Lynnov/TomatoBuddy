@@ -95,12 +95,13 @@ func isolatedCapture(_ id: CGWindowID, _ pid: pid_t, composite: Bool) -> Bool {
     } catch { return false }
 }
 
-// Optional interaction check only on a hosted runner rechecking the exact
-// signed archive. Send local button events to its PID, never the global tap.
-// The application being shipped doesn't link this test or request access.
+// Test real buttons in the signed archive on a disposable GitHub-hosted
+// Mac only. Never ask the system for permissions or adjust preferences.
+// The shipped application does not include this test.
 func sampleActions(_ app: NSRunningApplication, _ windowID: Int) {
     let env = ProcessInfo.processInfo.environment
-    guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-hosted",
+    guard env["GITHUB_REPOSITORY"] == "Lynnov/TomatoBuddy",
+          env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-hosted",
           env["DIGEST"]?.count == 64, app.bundleIdentifier == "com.tomatobuddy.desktop" else { return }
     print("[native actions] reduce motion: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)")
     guard CGPreflightPostEventAccess() else {
@@ -122,19 +123,45 @@ func sampleActions(_ app: NSRunningApplication, _ windowID: Int) {
     func pause(_ duration: TimeInterval) {
         RunLoop.current.run(until: Date().addingTimeInterval(duration))
     }
-    func click(_ x: CGFloat, _ y: CGFloat) -> Bool {
-        guard app.isActive, let rect = ownWindow(windowID, 380), (560...610).contains(Int(rect.height)) else { return false }
-        let point = CGPoint(x: rect.minX + x, y: rect.maxY - 560 + y)
-        guard rect.contains(point) else { return false }
-        for kind in [CGEventType.leftMouseDown, .leftMouseUp] {
-            guard !app.isTerminated, let event = CGEvent(mouseEventSource: nil, mouseType: kind,
-                mouseCursorPosition: point, mouseButton: .left) else { return false }
-            event.setIntegerValueField(.mouseEventClickState, value: 1)
-            event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(windowID))
-            event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(windowID))
-            event.postToPid(pid)
-            pause(0.08)
+    // Deliver through the normal window hit test. Direct-to-PID events can
+    // be dropped by AppKit before WebKit sees a press. Refuse every press
+    // unless the exact launched window is frontmost at its intended point.
+    func frontmost(_ point: CGPoint) -> Bool {
+        guard app.isActive, !app.isTerminated, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String:Any]]
+        else { return false }
+        for w in windows {
+            guard let b = w[kCGWindowBounds as String] as? [String:NSNumber],
+                  let x = b["X"], let y = b["Y"], let width = b["Width"], let height = b["Height"],
+                  (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0 else { continue }
+            let rect = CGRect(x: x.doubleValue, y: y.doubleValue, width: width.doubleValue, height: height.doubleValue)
+            if rect.contains(point) {
+                return (w[kCGWindowOwnerPID as String] as? Int) == Int(pid)
+                    && (w[kCGWindowNumber as String] as? Int) == windowID
+            }
         }
+        return false
+    }
+    func click(_ x: CGFloat, _ y: CGFloat) -> Bool {
+        guard let rect = ownWindow(windowID, 380), (560...610).contains(Int(rect.height)) else { return false }
+        let point = CGPoint(x: rect.minX + x, y: rect.maxY - 560 + y)
+        guard rect.contains(point), frontmost(point) else {
+            print("[native actions] App not in front at \(x),\(y)")
+            return false
+        }
+        guard let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left),
+              let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
+              let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)
+        else { return false }
+        move.post(tap: .cghidEventTap)
+        pause(0.22)
+        guard frontmost(point), ownWindow(windowID, 380) == rect else { return false }
+        for event in [down, up] { event.setIntegerValueField(.mouseEventClickState, value: 1) }
+        down.post(tap: .cghidEventTap)
+        pause(0.09)
+        up.post(tap: .cghidEventTap)
+        pause(0.12)
+        print("[native actions] Button at \(x),\(y) in app \(pid)")
         return true
     }
     func capture(_ id: Int, _ width: Int, _ name: String) -> Bool {
@@ -145,6 +172,53 @@ func sampleActions(_ app: NSRunningApplication, _ windowID: Int) {
         do { try tool.run(); tool.waitUntilExit() } catch { return false }
         print("[native actions] \(name) capture status \(tool.terminationStatus)")
         return tool.terminationStatus == 0
+    }
+    func bitmap(_ name: String) -> NSBitmapImageRep? {
+        guard let png = try? Data(contentsOf: URL(fileURLWithPath: "native-\(name).png")) else { return nil }
+        return NSBitmapImageRep(data: png)
+    }
+    func cursorPainted() -> Bool {
+        guard let image = bitmap("cursor"), image.pixelsWide == image.pixelsHigh else { return false }
+        var clear = 0, dark = 0, gold = 0
+        let strideBy = max(1, image.pixelsWide / 104)
+        for y in stride(from: 0, to: image.pixelsHigh, by: strideBy) {
+            for x in stride(from: 0, to: image.pixelsWide, by: strideBy) {
+                guard let c = image.colorAt(x:x,y:y)?.usingColorSpace(.sRGB) else { continue }
+                if c.alphaComponent < 0.1 { clear += 1; continue }
+                if c.alphaComponent < 0.75 { continue }
+                if c.redComponent < 0.55 && c.greenComponent < 0.48 { dark += 1 }
+                if c.redComponent > 0.61 && c.redComponent - c.greenComponent > 0.14
+                    && c.greenComponent - c.blueComponent > 0.1 { gold += 1 }
+            }
+        }
+        print("[native actions] cursor clear=\(clear) dark=\(dark) gold=\(gold)")
+        return clear > 1700 && dark > 120 && gold > 50
+    }
+    // Exclude the label and button grid when comparing rendered poses.
+    func stage(_ name: String, selected: Int) -> [Int]? {
+        guard let image = bitmap(name), image.pixelsWide >= 380 else { return nil }
+        for flip in [false, true] {
+            func pixel(_ x: Int, _ y: Int) -> NSColor? {
+                let scale = image.pixelsWide / 380
+                let top = image.pixelsHigh - (560-y)*scale
+                return image.colorAt(x:x*scale, y:flip ? image.pixelsHigh-1-top : top)?.usingColorSpace(.sRGB)
+            }
+            let pressed = (0..<12).filter { i in
+                guard let c = pixel(32 + (i%4)*87, 386 + (i/4)*52) else { return false }
+                return c.redComponent > 0.92 && c.greenComponent > 0.81
+                    && c.blueComponent < 0.9 && c.redComponent - c.blueComponent > 0.09
+            }
+            if pressed != [selected] { continue }
+            var sample: [Int] = []
+            for y in stride(from: 75, to: 296, by: 3) {
+                for x in stride(from: 60, to: 320, by: 3) {
+                    guard let c = pixel(x,y) else { return nil }
+                    sample.append(Int(255*c.greenComponent))
+                }
+            }
+            return sample
+        }
+        return nil
     }
     // The untouched profile starts with a 380 by 560 timer, follow off.
     guard click(122, 530) else { return }
@@ -161,19 +235,27 @@ func sampleActions(_ app: NSRunningApplication, _ windowID: Int) {
     }
     guard click(281, 32) else { return }
     pause(1.8)
-    guard capture(windowID, 380, "gallery"),
-          let data = try? Data(contentsOf: URL(fileURLWithPath: "native-gallery.png")),
-          let shot = NSBitmapImageRep(data: data) else { return }
-    // Only continue after the red timer button has disappeared.
-    let sampleX = 63 * shot.pixelsWide / 380
-    let sampleY = shot.pixelsHigh - 100 * shot.pixelsWide / 380
-    guard let button = shot.colorAt(x: sampleX, y: sampleY)?.usingColorSpace(.sRGB),
-          button.greenComponent > 0.67 else { print("[native actions] Timer still present"); return }
-    for (name, y) in [("both",449),("sleep",502)] {
+    guard capture(windowID, 380, "gallery"), var previous = stage("gallery", selected: 0) else {
+        print("[native actions] No selected sitting pose")
+        return
+    }
+    for (name, y, index) in [("both",449,5),("sleep",502,9)] {
         guard click(146, CGFloat(y)) else { return }
         pause(1.2)
-        guard capture(windowID, 380, name) else { return }
+        guard capture(windowID, 380, name), let pose = stage(name, selected: index) else {
+            print("[native actions] Missing selection: \(name)")
+            return
+        }
+        let differences = zip(previous, pose).filter { abs($0.0-$0.1) > 16 }.count
+        print("[native actions] \(name) changed stage samples: \(differences)")
+        guard differences > 200 else { return }
+        previous = pose
     }
+    guard cursorPainted() else { return }
+    do {
+        try Data("104 both sleep\n".utf8).write(to: URL(fileURLWithPath: "native-actions.ok"))
+        print("PASS: native 104-point cursor, both paws and sleep on the signed app")
+    } catch { print("[native actions] \(error)") }
 }
 
 let path = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true).standardizedFileURL

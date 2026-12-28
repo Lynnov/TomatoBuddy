@@ -163,3 +163,10 @@ jobs:
           path: presentation/*.png
           overwrite: true
           retention-days: 7
+      - name: Require an actual cursor window and two changes of pose
+        if: ${{ steps.source.outputs.digest != '' }}
+        run: |
+          test -s native-cursor.png
+          test -s native-both.png
+          test -s native-sleep.png
+          grep -Fx '104 both sleep' native-actions.ok
