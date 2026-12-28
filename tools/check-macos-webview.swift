@@ -89,6 +89,12 @@ let script = #"""
         if(called)return f.apply(this,args)
         called=true;log("start",key,stamp())
         const value=f.apply(this,args)
+        if(key==='readPixels' && args[6] instanceof Uint8Array) {
+          const buf=args[6]
+          let opaque=0
+          for(let i=3;i<buf.length;i+=4)if(buf[i]>180)opaque++
+          log("readback",buf.length,opaque)
+        }
         log("end",key,stamp());return value
       }
     }
@@ -153,9 +159,16 @@ window.title = "TomatoBuddy"
 window.contentView = web
 window.isOpaque = false
 window.backgroundColor = .clear
+window.level = .floating
 window.center()
 window.makeKeyAndOrderFront(nil)
 application.activate(ignoringOtherApps:true)
+window.orderFrontRegardless()
+let showTime = Date().addingTimeInterval(3)
+while !window.occlusionState.contains(.visible) && Date() < showTime {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+}
+print("Visible: \(window.occlusionState.contains(.visible)) active: \(application.isActive) screen asleep: \(CGDisplayIsAsleep(CGMainDisplayID()))")
 let request = URLRequest(url: URL(string:"http://127.0.0.1:59684/")!)
 for attempt in 1...2 {
     print("[WK] Loading the local production page, attempt \(attempt)")
@@ -172,6 +185,7 @@ for attempt in 1...2 {
 }
 let paintTime = Date().addingTimeInterval(2)
 while Date() < paintTime { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+print("Window at capture: visible \(window.occlusionState.contains(.visible)) active: \(application.isActive) screen asleep: \(CGDisplayIsAsleep(CGMainDisplayID()))")
 if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" && CGPreflightScreenCaptureAccess() {
     let screenshot = Process()
     screenshot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")

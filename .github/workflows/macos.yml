@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: read
-
   actions: read
 
 jobs:
@@ -24,7 +23,17 @@ jobs:
           run-id: 52293104409
           github-token: ${{ github.token }}
           path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: TomatoBuddy-macOS-Universal
+          run-id: 52293104409
+          github-token: ${{ github.token }}
+      - name: Test the exact archive on an awake display
+        run: |
+          echo 'efe9c61035d5b85963a50cb6a17587ac133aa1a30b8c899ef7b27b7bba49e4b4  TomatoBuddy-macOS-Universal.zip' | shasum -a 256 --check -
+          caffeinate -diu -t 130 bash tools/verify-macos.sh TomatoBuddy-macOS-Universal.zip
       - name: Compare the archived assets on the system web view
+        if: ${{ !cancelled() }}
         run: |
           test -f dist/index.html
           sw_vers
@@ -38,12 +47,14 @@ jobs:
           failed=0
           for mode in native cpu preserve; do
             echo "Testing $mode"
-            "$RUNNER_TEMP/webview" "$mode" || failed=1
+            caffeinate -diu -t 65 "$RUNNER_TEMP/webview" "$mode" || failed=1
           done
           exit "$failed"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: paint-tests
-          path: 'view-*.png'
+          path: |
+            view-*.png
+            timer.png
           retention-days: 2
