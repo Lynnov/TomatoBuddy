@@ -3,9 +3,37 @@ mod cursor;
 #[cfg(any(windows, target_os = "macos", test))]
 mod placement;
 
+// Virtual macOS can report a fully populated WebGL buffer but never present
+// that layer in a transparent window. Read the OS's one-bit virtualization
+// hint once for both webviews. Physical Macs keep the hardware renderer.
+#[cfg(target_os = "macos")]
+fn prefers_software_3d() -> bool {
+    let mut flag: libc::c_int = 0;
+    let mut size = std::mem::size_of_val(&flag);
+    // SAFETY: the name is NUL terminated, the output buffer is exactly
+    // `size` bytes and the null new-value pointer makes this a read only.
+    let status = unsafe {
+        libc::sysctlbyname(
+            c"kern.hv_vmm_present".as_ptr(),
+            std::ptr::addr_of_mut!(flag).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    status == 0 && size == std::mem::size_of_val(&flag) && flag == 1
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = if prefers_software_3d() {
+        builder
+            .append_invoke_initialization_script("\n;window.__TOMATO_BUDDY_SOFTWARE_3D__ = true;\n")
+    } else {
+        builder
+    };
     #[cfg(any(windows, target_os = "macos"))]
     let builder = builder
         .manage(cursor::CursorSize::default())

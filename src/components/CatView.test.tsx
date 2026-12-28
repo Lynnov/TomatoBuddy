@@ -14,6 +14,21 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+it.each([true, false])('respects the native 3D software preference (%s)', async software => {
+  vi.stubGlobal('WebGL2RenderingContext', class {});
+  vi.stubGlobal('CanvasRenderingContext2D', class {});
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  vi.stubGlobal('__TOMATO_BUDDY_SOFTWARE_3D__', software);
+  const { container, unmount } = render(<CatView small pose="walk" yaw={-.4} fallback={null} />);
+  const canvas = container.querySelector('canvas')!;
+  await waitFor(() => expect((software ? raster : view).draw).toHaveBeenCalled());
+  fireEvent(document, new Event('visibilitychange'));
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  expect(canvas.dataset.renderer).toBe(software ? 'cpu' : 'webgl2');
+  expect((software ? view : raster).draw).not.toHaveBeenCalled();
+  unmount();
+});
+
 it('paints while occluded and waits for a visible animation frame before enabling WebGL', async () => {
   vi.stubGlobal('WebGL2RenderingContext', class {});
   vi.stubGlobal('CanvasRenderingContext2D', class {});

@@ -8,7 +8,11 @@ const withoutWebGL = (): Renderer => window.CanvasRenderingContext2D ? 'cpu' : '
 type Selection = Renderer | 'preview';
 
 function initialRenderer(): Selection {
-  if (!window.WebGL2RenderingContext) return withoutWebGL();
+  // Virtual macOS graphics can expose a working WebGL framebuffer which
+  // never gets composited over the transparent desktop window.
+  if (!window.WebGL2RenderingContext || Reflect.get(window, '__TOMATO_BUDDY_SOFTWARE_3D__') === true) {
+    return withoutWebGL();
+  }
   // An occluded WKWebView can draw into the GL buffer without ever
   // presenting it. Keep a 3D software frame until the window can repaint.
   if (document.visibilityState === 'hidden' && window.CanvasRenderingContext2D) return 'preview';
