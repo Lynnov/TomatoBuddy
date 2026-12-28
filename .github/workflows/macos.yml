@@ -10,8 +10,7 @@ permissions:
 
 jobs:
   bundle:
-    # Build both slices with Apple's SDK on Intel, leaving Apple silicon
-    # runners available for the launch test on the affected major version.
+    # Build once. Every launch job below extracts the very same signed ZIP.
     runs-on: macos-15-intel
     timeout-minutes: 45
     env:
@@ -55,20 +54,12 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 3
-      - name: Verify the Universal archive and launch on Intel
-        run: bash tools/verify-macos.sh TomatoBuddy-macOS-Universal.zip
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && hashFiles('timer.png') != ''
-        with:
-          name: timer-macos-15-intel
-          path: timer.png
-          retention-days: 7
   launch:
     needs: bundle
     strategy:
       fail-fast: false
       matrix:
-        os: [xcode-27, macos-26]
+        os: [xcode-27, macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -78,10 +69,6 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: TomatoBuddy-macOS-Universal
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: webview-assets
-          path: dist
       - name: Open the unzipped app and check its timer window
         run: bash tools/verify-macos.sh TomatoBuddy-macOS-Universal.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -89,4 +76,19 @@ jobs:
         with:
           name: timer-${{ matrix.os }}
           path: timer.png
+          overwrite: true
           retention-days: 7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: webview-assets
+          path: dist
+      - name: Verify the first frame separately in system WebKit
+        run: |
+          test -f dist/index.html
+          python3 -u -m http.server 59684 --bind 127.0.0.1 --directory dist &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          # The Swift toolchain may be hot from the native check. Make sure
+          # the local page is ready before WebKit issues its first request.
+          curl --noproxy '*' --fail --retry 15 --retry-connrefused --retry-delay 1 -sS http://127.0.0.1:59684/ | cmp - dist/index.html
+          swift -swift-version 5 tools/check-macos-webview.swift

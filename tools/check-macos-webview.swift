@@ -3,9 +3,25 @@ import WebKit
 
 // Load the unmodified production assets in the system web view on a disposable
 // macOS runner. All diagnostics live in this test process, outside the app.
-final class Diagnostics: NSObject, WKScriptMessageHandler {
+final class Diagnostics: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var ready = false
     var painted = false
+    var loaded = false
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        loaded = true
+        print("[WK] Navigation finished")
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                 withError error: Error) {
+        print("[WK] Provisional navigation failed: \(error)")
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        print("[WK] Navigation failed: \(error)")
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        loaded = false
+        print("[WK] Web content process terminated")
+    }
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
         guard let text = message.body as? String else { return }
@@ -22,6 +38,7 @@ let script = #"""
     try { return JSON.stringify(v) } catch { return String(v) }
   }).join(" "))
   const start = performance.now()
+  log("Document started")
   const stamp = () => Math.round(performance.now() - start)
   const once = new Set()
   for(const level of ["error", "warn"]) {
@@ -114,6 +131,7 @@ options.userContentController.addUserScript(WKUserScript(source:script, injectio
                                                        forMainFrameOnly:true))
 let frame = NSRect(x:0,y:0,width:380,height:560)
 let web = WKWebView(frame:frame,configuration:options)
+web.navigationDelegate = probe
 web.setValue(false,forKey:"drawsBackground")
 let window = NSWindow(contentRect:frame,styleMask:[.titled,.closable],backing:.buffered,defer:false)
 window.title = "TomatoBuddy"
@@ -123,10 +141,19 @@ window.backgroundColor = .clear
 window.center()
 window.makeKeyAndOrderFront(nil)
 application.activate(ignoringOtherApps:true)
-web.load(URLRequest(url: URL(string:"http://127.0.0.1:59684/")!))
-let deadline = Date().addingTimeInterval(16)
-while Date() < deadline {
-    RunLoop.current.run(until:Date().addingTimeInterval(0.2))
+let request = URLRequest(url: URL(string:"http://127.0.0.1:59684/")!)
+for attempt in 1...2 {
+    print("[WK] Loading the local production page, attempt \(attempt)")
+    web.load(request)
+    let deadline = Date().addingTimeInterval(25)
+    while Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        if probe.ready && probe.painted { break }
+    }
+    // Only a failed navigation is retryable. A loaded but empty screen
+    // always fails rather than dropping the first paint check.
+    if probe.loaded || probe.ready || probe.painted { break }
+    web.stopLoading()
 }
 if !probe.ready { print("Timer page did not start"); exit(1) }
 if !probe.painted { print("No visible WebGL or CPU frame was produced"); exit(1) }

@@ -104,11 +104,11 @@ export function createCat(small = false, individualHairs = !small) {
       // Blend the anatomical volumes as well as joint positions. Replacing
       // all four radii in one frame causes a pop when cursor motion starts.
       const mix = (walking: number, sitting: number) => walking + (sitting-walking)*coat.seated.value;
-      skin.volume(haunch.x,haunch.y,haunch.z,mix(.667,1.117),mix(.628,.951),mix(.699,.854),.20);
-      skin.volume(belly.x,belly.y,belly.z+mix(0,-.106),mix(.632,.997),mix(.603,1.025),mix(.753,.979),mix(.27,.274));
-      skin.volume(chest.x,chest.y,chest.z,mix(.672,.862),mix(.627,.677),mix(.637,.81),mix(.24,.231));
-      skin.volume(0,chest.y+mix(.295,.355),chest.z+mix(.127,-.182),
-        mix(.566,.772),mix(.589,.629),mix(.479,.83),mix(.183,.212));
+      skin.volume(haunch.x,haunch.y,haunch.z,mix(.667,1.088),mix(.628,.954),mix(.699,.936),.20);
+      skin.volume(belly.x,belly.y,belly.z+mix(0,-.106),mix(.632,.986),mix(.603,1.034),mix(.753,.979),mix(.27,.274));
+      skin.volume(chest.x,chest.y,chest.z,mix(.672,.889),mix(.627,.689),mix(.637,.798),mix(.24,.231));
+      skin.volume(0,chest.y+mix(.295,.355),chest.z+mix(.127,-.117),
+        mix(.566,.752),mix(.589,.634),mix(.479,.82),mix(.183,.212));
     }
     fish.visible = carrying;
     fish.rotation.z = sin(5.5 * t) * 0.13;
@@ -122,7 +122,7 @@ export function createCat(small = false, individualHairs = !small) {
         const stride = moving ? -(run ? 0.505 : 0.37) * cos(beat) : 0;
         const lift = moving ? (run ? 0.38 : 0.24) * max(0, sin(beat)) : 0;
         const swing = 0.5 + 0.5 * sin(8 * t + 0.2);
-        const px = raised ? (reach ? 0.24 : both ? 0.81 : 0.875) : moving || low ? 0.321 : front ? .216 : .529;
+        const px = raised ? (reach ? 0.24 : both ? 0.81 : 0.875) : moving || low ? 0.321 : front ? .212 : .546;
         const py = raised ? (reach ? 1.08 : (both ? 1.448 : 1.274) + 0.258 * swing) : .134 + lift;
         const pz = raised ? (reach ? 1.306 : 0.993 + 0.21 * swing) :
           front ? (stretch ? 1.833 : sleep ? 1.39 : moving ? .548 : .64) : moving || low ? -.79 : .197;
@@ -136,14 +136,14 @@ export function createCat(small = false, individualHairs = !small) {
         elbow.lerpVectors(shoulder, paw.position, 0.55);
         elbow.z += front ? (raised ? .12 : -.026) : (moving ? .155 : .121);
         elbow.x += side * (front ? -.025 : .064);
-        skin.limb(shoulder, elbow, front ? .315 : .302+.065*coat.seated.value, front ? .217 : .243, .174);
-        skin.limb(elbow, paw.position, front ? .217 : .23, front ? .138 : .157, .092);
+        skin.limb(shoulder, elbow, front ? .314 : .303+.065*coat.seated.value, front ? .206 : .243, .174);
+        skin.limb(elbow, paw.position, front ? .206 : .23, front ? .138 : .157, .092);
         const p = paw.position;
         pads.visible = raised;
-        skin.volume(p.x, p.y, p.z, raised ? .233 : .224, raised ? .242 : .164, raised ? .192 : .26, .049);
+        skin.volume(p.x, p.y, p.z, raised ? .233 : .224, raised ? .242 : .179, raised ? .192 : .255, .049);
         if (!small && !raised) {
           for (const toe of [-1, 0, 1]) {
-            skin.volume(p.x + toe*.131,p.y-.009,p.z+.195-abs(toe)*.031,.091,.151,.141,.023);
+            skin.volume(p.x + toe*.131,p.y-.003,p.z+.191-abs(toe)*.031,.094,.156,.135,.041);
           }
         }
       }

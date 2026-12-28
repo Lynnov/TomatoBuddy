@@ -42,7 +42,7 @@ const fragment = `
       texture2D(subject,vUv+h*vec2(.94,-.39))+
       texture2D(subject,vUv+h*vec2(.39,.94))+
       texture2D(subject,vUv+h*vec2(-.94,.39));
-    vec4 colour=mix(base,around*.25,.435);
+    vec4 colour=mix(base,around*.25,.544);
     float z=texture2D(depths,vUv).r;
     if(z<.999) {
       // Pale fibres scatter the fill light into a crease. A depth step alone
@@ -79,7 +79,7 @@ export function studioLight(renderer: WebGLRenderer, lens: OrthographicCamera) {
   function resize() {
     renderer.getDrawingBufferSize(pixel);
     target.setSize(pixel.x,pixel.y);
-    material.uniforms.radius.value = Math.min(1.31,.18+pixel.y*.000756);
+    material.uniforms.radius.value = Math.min(1.72,.21+pixel.y*.00113);
     pixel.set(1/pixel.x,1/pixel.y);
   }
   function draw(scene: Scene) {

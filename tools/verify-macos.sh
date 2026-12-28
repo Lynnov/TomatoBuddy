@@ -27,12 +27,3 @@ swift -swift-version 5 "$(dirname "$0")/check-macos-window.swift" "$app" || {
   wait "$pid" || true
   exit 1
 }
-
-# The native screenshot above checks the app itself. Independently report
-# which renderer can paint the very same web build in this machine's WebKit.
-if [[ "${GITHUB_ACTIONS:-}" == true && -f dist/index.html ]]; then
-  python3 -m http.server 59684 --bind 127.0.0.1 --directory dist &
-  server=$!
-  trap 'kill "$server" || true' EXIT
-  swift -swift-version 5 "$(dirname "$0")/check-macos-webview.swift"
-fi

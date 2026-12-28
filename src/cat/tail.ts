@@ -5,8 +5,8 @@ import { ramp, spline, surface } from './surface';
 // Spine at rest. It starts inside the haunch, wraps around the left side
 // and rests next to the forepaw. The last rings form a rounded, seamless tip.
 const curl = [
-  [.19,.59,-.965],[.085,.372,-1.18],[-.365,.307,-1.153],[-.745,.308,-.916],
-  [-.864,.319,-.576],[-.891,.32,-.069],[-.877,.323,.239],[-.789,.322,.537],
+  [.238,.681,-.916],[.047,.371,-1.137],[-.362,.307,-1.164],[-.746,.308,-.904],
+  [-.869,.319,-.576],[-.862,.32,-.069],[-.829,.323,.239],[-.807,.322,.537],
 ];
 const { PI, sin, cos } = Math;
 
@@ -20,10 +20,13 @@ export function createTail(root: Group, material: ShaderMaterial, small: boolean
   const geo = surface(sides,rings+cap,(s,t) => {
     const a = 2*PI*s;
     const along = t*(rings+cap)/rings;
-    const stripe = along - .173*cos(a-.846)*cos(Math.max(0,t*(rings+cap)-rings)*PI/(2*cap)) - .006*sin(5*a);
+    // Follow the cap's meridians so the apricot blaze wraps diagonally
+    // over the tail tip without a visible seam at the pole.
+    const bend = Math.max(0,t*(rings+cap)-rings)*PI/(2*cap);
+    const stripe = (.52*cos(a)+.825*sin(a))*cos(bend)+.126*sin(bend);
     const amber = Math.max(
-      ramp(.781,.829,stripe) * (1-ramp(.944,.998,stripe)),
-      ramp(.282,.318,along+.013*cos(a))*(1-ramp(.375,.413,along+.012*cos(a))),
+      ramp(.809,.916,along)*ramp(.407,.569,stripe)*(1-ramp(.762,.957,stripe)),
+      ramp(.302,.329,along+.026*cos(a))*(1-ramp(.38,.406,along+.02*cos(a))),
       ramp(.556,.581,along+.024*cos(a))*(1-ramp(.615,.656,along+.024*cos(a))),
     );
     const tint = mixColor(sable,apricot,amber);

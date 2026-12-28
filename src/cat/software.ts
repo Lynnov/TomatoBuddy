@@ -26,6 +26,7 @@ function prepare(mesh: Mesh, cat: Cat) {
   const base = flat || material instanceof MeshStandardMaterial
     ? material.color.clone().convertLinearToSRGB() : new Color(1,1,1);
   const head = name === 'cheeks';
+  const ear = name === 'fold';
   const socket = head ? new Float32Array(position.count) : null;
   const dynamic = name === 'sculpt';
   const matrix = new Matrix4(), normals = new Matrix3();
@@ -81,11 +82,11 @@ function prepare(mesh: Mesh, cat: Cat) {
         const rim = (1-Math.min(1,Math.abs(nz)*inv))**2;
         if (fibers) {
           const velvet = 1-ramp(.4,.752,r);
-          light -= velvet*(.118+.165*(1-ramp(-.84,.32,z)));
+          light -= velvet*(ear ? .041+.212*(1-ramp(-.182,.376,z)) : .117+.181*(1-ramp(-.89,.37,z)));
           sheen = (.009+.022*top)*key+rim*(.017+.098*top)+velvet*(.046*top**4+.047*rim);
           if (socket) {
             light *= 1-socket[i]*(1-.93*uniforms.blink.value);
-            key = Math.max(key,(1-ramp(-.83,-.59,y))*.36);
+            key = Math.max(key,(1-ramp(-.85,-.552,y))*.52);
             key = Math.max(key,ramp(.2,.49,z)*ramp(-.012,.14,y)*.835*(1-velvet));
           }
           // Anchor the nap to the surface, not to the display or the camera.
@@ -96,8 +97,8 @@ function prepare(mesh: Mesh, cat: Cat) {
         } else light = 1.02;
       }
       points[j+3] = 255*(r*light*(.748+.25*key)+sheen);
-      points[j+4] = 255*(g*light*(.631+.369*key)+sheen*.933);
-      points[j+5] = 255*(b*light*(.552+.448*key)+sheen*.852);
+      points[j+4] = 255*(g*light*(.626+.374*key)+sheen*.933);
+      points[j+5] = 255*(b*light*(.568+.432*key)+sheen*.852);
     }
     if (flat) raster.stroke(points,position.count,opacity);
     else raster.triangles(points,indices,Math.min(indices.length,geometry.drawRange.count),fibers,lens);

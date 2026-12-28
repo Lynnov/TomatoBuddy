@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { Box3, Mesh, Vector3 } from 'three';
+import { Box3, Mesh, Raycaster, Vector3 } from 'three';
 import { createCat } from './rig';
 
 // Bounds use the traced front view, with tolerance for the low-poly cursor LOD.
@@ -29,6 +29,37 @@ it.each([false,true])('retains folded ears, recessed eyes and a rounded tail at 
   const tail = cat.root.getObjectByName('tail-tip')!;
   expect(tail.position.x).toBeLessThan(-.7);
   expect(tail.position.y).toBeCloseTo(.32,1);
+  cat.dispose();
+});
+
+it.each([false,true])('keeps the rolled ear rim clear of the temple as it twitches (cursor %s)', small => {
+  const cat = createCat(small);
+  const head = cat.root.getObjectByName('head')!;
+  const cheek = head.getObjectByName('cheeks') as Mesh;
+  const ray = new Raycaster();
+  const probe = new Vector3(), direction = new Vector3();
+  // Cast towards the face in head space so the rocking of the head does not
+  // change the measurement. The lip sits just over halfway along the fold.
+  for (const time of [0,.675,1.32]) {
+    cat.animate('sit',time,0,0,1);
+    cat.root.updateMatrixWorld(true);
+    direction.set(0,0,-1).transformDirection(head.matrixWorld);
+    for (const side of ['left','right']) {
+      const leaf = head.getObjectByName('ear-'+side)!.children[0] as Mesh;
+      const { uv, position } = leaf.geometry.attributes;
+      for (const u of [.35,.417,.46]) {
+        let nearest = Infinity, vertex = 0;
+        for (let i=0; i<uv.count; ++i) {
+          const d = (uv.getX(i)-u)**2 + (uv.getY(i)-.56)**2;
+          if (d < nearest) { nearest = d; vertex = i; }
+        }
+        probe.fromBufferAttribute(position,vertex).applyMatrix4(leaf.matrixWorld);
+        ray.set(probe.addScaledVector(direction,-1),direction);
+        const hit = ray.intersectObject(cheek,false)[0];
+        expect(hit?.distance,side+' ear at '+time).toBeGreaterThan(1.015);
+      }
+    }
+  }
   cat.dispose();
 });
 

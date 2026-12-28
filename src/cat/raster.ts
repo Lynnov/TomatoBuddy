@@ -8,7 +8,7 @@ export interface Lens { gaze: Vector2; blink: number }
 
 export function createRaster(context: CanvasRenderingContext2D, width: number, height: number) {
   const image = context.createImageData(width, height);
-  const rgba = image.data;
+  const rgba = new Uint8ClampedArray(image.data.length);
   const depth = new Float32Array(width * height);
 
   function clear() {
@@ -106,7 +106,7 @@ export function createRaster(context: CanvasRenderingContext2D, width: number, h
               const tx = (w*points[a+s]+u*points[b+s]+v*points[c+s]) & 511;
               const ty = (w*points[a+t]+u*points[b+t]+v*points[c+t]) & 511;
               const at = ((ty << 9)+tx)*4;
-              nap = (fibers[at]+.35*fibers[at+1]-172)*(.205-.00051*red);
+              nap = (fibers[at]+.35*fibers[at+1]-172)*(.171-.00040*red);
             }
             const blue = w*points[a+5]+u*points[b+5]+v*points[c+5];
             rgba[k] = red+nap;
@@ -118,5 +118,32 @@ export function createRaster(context: CanvasRenderingContext2D, width: number, h
       }
     }
   }
-  return { clear, shadow, stroke, triangles, present: () => context.putImageData(image,0,0) };
+  // Resolve thin edges with a one-pixel cross. Use premultiplied coverage on
+  // the silhouette so the transparent window stays clean on light and dark
+  // desktops. The common opaque case needs no divisions or temporary arrays.
+  function present() {
+    const dst = image.data, row = width*4;
+    dst.set(rgba);
+    for (let y=1;y<height-1;++y) {
+      const end=(y+1)*row-4;
+      for (let i=y*row+4;i<end;i+=4) {
+        const l=i-4, r=i+4, t=i-row, b=i+row;
+        const a=rgba[i+3]*6, left=rgba[l+3], right=rgba[r+3], up=rgba[t+3], down=rgba[b+3];
+        const sum = a+left+right+up+down;
+        if (sum===0) continue;
+        if (sum===2550) {
+          for (let j=0;j<3;j++) {
+            dst[i+j]=.1*(rgba[i+j]*6+rgba[l+j]+rgba[r+j]+rgba[t+j]+rgba[b+j]);
+          }
+        } else {
+          for (let j=0;j<3;j++) {
+            dst[i+j]=(rgba[i+j]*a+rgba[l+j]*left+rgba[r+j]*right+rgba[t+j]*up+rgba[b+j]*down)/sum;
+          }
+          dst[i+3]=sum*.1;
+        }
+      }
+    }
+    context.putImageData(image,0,0);
+  }
+  return { clear, shadow, stroke, triangles, present };
 }
