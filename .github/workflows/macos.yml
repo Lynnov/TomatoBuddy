@@ -66,7 +66,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [xcode-27, macos-26, macos-15-intel]
+        os: ${{ fromJSON(startsWith(github.event.head_commit.message, 'Recheck macOS archive ') && endsWith(github.event.head_commit.message, ' xcode-27') && '["xcode-27"]' || '["xcode-27","macos-26","macos-15-intel"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -82,7 +82,7 @@ jobs:
           MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           if [[ "$RESULT" == skipped ]]; then
-            pattern='^Recheck macOS archive ([0-9]+) ([0-9a-f]{64})$'
+            pattern='^Recheck macOS archive ([0-9]+) ([0-9a-f]{64})( xcode-27)?$'
             [[ "$MESSAGE" =~ $pattern ]] || exit 1
             echo "run=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
             echo "digest=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
@@ -95,6 +95,7 @@ jobs:
           run-id: ${{ steps.source.outputs.run }}
           github-token: ${{ github.token }}
       - name: Open the unzipped app and check its timer window
+        id: timer
         env:
           DIGEST: ${{ steps.source.outputs.digest }}
         run: |
@@ -127,10 +128,24 @@ jobs:
           # the local page is ready before WebKit issues its first request.
           curl --noproxy '*' --fail --retry 15 --retry-connrefused --retry-delay 1 -sS http://127.0.0.1:59684/ | cmp - dist/index.html
           swift -swift-version 5 tools/check-macos-webview.swift
+          if [[ "${{ steps.timer.outcome }}" == "failure" ]]; then
+            # Compare an AppKit-only window with plain and transparent
+            # WKWebViews on the same host and from the same build.
+            mkdir -p presentation
+            swiftc -swift-version 5 -parse-as-library tools/check-macos-presentation.swift -o "$RUNNER_TEMP/presentation"
+            caffeinate -diu -t 120 "$RUNNER_TEMP/presentation"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && hashFiles('webview.png') != ''
         with:
           name: webview-${{ matrix.os }}
           path: webview.png
+          overwrite: true
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && hashFiles('presentation/*.png') != ''
+        with:
+          name: presentation-${{ matrix.os }}
+          path: presentation/*.png
           overwrite: true
           retention-days: 7

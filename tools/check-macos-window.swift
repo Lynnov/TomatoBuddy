@@ -46,7 +46,7 @@ func hasRenderedCat() -> Bool {
 // Ask the system for only the app window we just opened. On virtual Macs
 // the screencapture utility can return a PNG with just the traffic lights.
 @available(macOS 14.0, *)
-func isolatedCapture(_ id: CGWindowID, _ pid: pid_t) -> Bool {
+func isolatedCapture(_ id: CGWindowID, _ pid: pid_t, composite: Bool) -> Bool {
     final class Capture {
         var png: Data?
         var finished = false
@@ -67,7 +67,17 @@ func isolatedCapture(_ id: CGWindowID, _ pid: pid_t) -> Bool {
             config.height = Int(target.frame.height)
             config.showsCursor = false
             config.ignoreShadowsSingleWindow = true
-            let filter = SCContentFilter(desktopIndependentWindow: target)
+            let filter: SCContentFilter
+            if composite {
+                // Keep the filter restricted to this PID and this window ID.
+                // Some compositors put content in attached window layers.
+                guard let display = content.displays.first(where: { $0.frame.contains(target.frame) }) else { return }
+                filter = SCContentFilter(display: display, including: [target])
+                config.sourceRect = target.frame.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
+                if #available(macOS 14.2, *) { config.includeChildWindows = true }
+            } else {
+                filter = SCContentFilter(desktopIndependentWindow: target)
+            }
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
             result.png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
         } catch { print("ScreenCaptureKit failed: \(error.localizedDescription)") }
@@ -80,7 +90,7 @@ func isolatedCapture(_ id: CGWindowID, _ pid: pid_t) -> Bool {
     guard let png = result.png else { return false }
     do {
         try png.write(to: URL(fileURLWithPath: "timer.png"), options: .atomic)
-        print("Checking ScreenCaptureKit timer image")
+        print("Checking ScreenCaptureKit timer image, composite=\(composite)")
         return hasRenderedCat()
     } catch { return false }
 }
@@ -150,7 +160,8 @@ while Date() < deadline {
             if !rendered && !checkedIsolated {
                 checkedIsolated = true
                 if #available(macOS 14.0, *) {
-                    rendered = isolatedCapture(CGWindowID(windowID), app.processIdentifier)
+                    rendered = isolatedCapture(CGWindowID(windowID), app.processIdentifier, composite: false)
+                        || isolatedCapture(CGWindowID(windowID), app.processIdentifier, composite: true)
                 }
                 if !app.isActive { _ = app.activate(options: [.activateAllWindows]) }
             }
