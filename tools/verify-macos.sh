@@ -12,8 +12,15 @@ test -x "$binary"
 test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")" = 13.0
 sw_vers
 uname -m
-lipo -archs "$binary"
-lipo "$binary" -verify_arch arm64 x86_64
+# Xcode 27 rejects two values after -verify_arch. Check both complete names
+# from its -archs output, then inspect the actual slice headers and imports.
+archs="$(lipo -archs "$binary")"
+echo "Architectures: $archs"
+read -r -a slices <<< "$archs"
+case "${slices[*]}" in
+  "arm64 x86_64"|"x86_64 arm64") ;;
+  *) echo "Expected a Universal archive for arm64 and x86_64" >&2; exit 1 ;;
+esac
 python3 "$(dirname "$0")/check-macos-linkage.py" "$binary"
 codesign --verify --deep --strict --all-architectures --verbose=2 "$app"
 otool -arch all -L "$binary"
