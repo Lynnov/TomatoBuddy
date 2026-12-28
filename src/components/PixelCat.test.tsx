@@ -10,6 +10,8 @@ describe('PixelCat', () => {
 
     expect(button).toHaveClass('pixel-cat', 'pixel-cat-focus');
     expect(button.querySelector('svg.cat-svg')).toBeInTheDocument();
+    expect(button.querySelectorAll('.cat-body > *').length).toBeLessThan(500);
+    expect(button.querySelectorAll('.buddy-eyelid')).toHaveLength(2);
   });
 
   it('keeps showing the message bubble', () => {

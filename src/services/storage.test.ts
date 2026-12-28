@@ -5,6 +5,18 @@ import { defaultSettings } from '../domain/presets';
 import { createDailyStats } from '../domain/stats';
 
 describe('storage service', () => {
+  it('upgrades old follower sizes without changing the opt-in or accepting invalid sizes', () => {
+    for (const cursorSize of [undefined, 0, 999, '80', null, { size: 80 }]) {
+      localStorage.setItem('tomato-buddy:v1', JSON.stringify({ settings: { cursorEnabled: true, cursorSize } }));
+      expect(loadAppStorage('2026-05-11').settings).toMatchObject({ cursorEnabled: true, cursorSize: 104 });
+    }
+  });
+  it('does not start a desktop follower for legacy or malformed preferences', () => {
+    for (const value of [undefined, 'false', 1, null]) {
+      localStorage.setItem('tomato-buddy:v1', JSON.stringify({ settings: { cursorEnabled: value } }));
+      expect(loadAppStorage('2026-05-11').settings.cursorEnabled).toBe(false);
+    }
+  });
   beforeEach(() => {
     localStorage.clear();
   });

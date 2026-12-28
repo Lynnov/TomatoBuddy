@@ -6,6 +6,13 @@ export const PRESETS: Record<Exclude<PresetKey, 'custom'>, { label: string; focu
   deep: { label: '深度专注', focusMinutes: 50, breakMinutes: 10 },
 };
 
+export const cursorSizes = [
+  { size: 56, label: '迷你' },
+  { size: 80, label: '小号' },
+  { size: 104, label: '标准' },
+  { size: 128, label: '大号' },
+] as const;
+
 export const defaultSettings: UserSettings = {
   focusMinutes: 25,
   breakMinutes: 5,
@@ -14,4 +21,7 @@ export const defaultSettings: UserSettings = {
   alwaysOnTop: true,
   restoreSession: true,
   defaultMiniMode: false,
+  cursorEnabled: false,
+  cursorSize: 104,
+  hideCursorOnFocus: false,
 };

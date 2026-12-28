@@ -30,6 +30,7 @@ export async function applyWindowMode(mode: WindowMode, alwaysOnTop: boolean): P
 
     await runBestEffort(() => appWindow.setAlwaysOnTop(alwaysOnTop));
     await runBestEffort(() => appWindow.setDecorations(decorations));
+    await runBestEffort(() => appWindow.setShadow(decorations));
     await runBestEffort(() => appWindow.setSize(size));
   } catch {
     return;

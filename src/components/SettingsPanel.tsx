@@ -1,11 +1,20 @@
-import { PRESETS } from '../domain/presets';
+import { cursorSizes, PRESETS } from '../domain/presets';
 import { clampMinutes } from '../domain/time';
 import type { PresetKey, UserSettings } from '../domain/types';
+import { desktopCursor } from '../services/cursor';
 
 interface SettingsPanelProps {
   settings: UserSettings;
   onChange: (settings: UserSettings) => void;
 }
+
+const toggles = [
+  ['soundEnabled', '声音提醒'],
+  ['alwaysOnTop', '窗口置顶'],
+  ['restoreSession', '启动时恢复上次计时'],
+  ['defaultMiniMode', '启动时使用迷你挂件'],
+  ['hideCursorOnFocus', '专注时隐藏跟随猫'],
+] as const;
 
 export function SettingsPanel({ settings, onChange }: SettingsPanelProps) {
   function applyPreset(preset: PresetKey) {
@@ -28,26 +37,49 @@ export function SettingsPanel({ settings, onChange }: SettingsPanelProps) {
           <option value="custom">自定义</option>
         </select>
       </label>
-      <label>
-        专注分钟
-        <input type="number" min="1" max="180" value={settings.focusMinutes} onChange={(event) => onChange({ ...settings, preset: 'custom', focusMinutes: clampMinutes(Number(event.target.value), 'focus') })} />
-      </label>
-      <label>
-        休息分钟
-        <input type="number" min="1" max="60" value={settings.breakMinutes} onChange={(event) => onChange({ ...settings, preset: 'custom', breakMinutes: clampMinutes(Number(event.target.value), 'break') })} />
-      </label>
-      <label className="toggle-row">
-        <input type="checkbox" checked={settings.soundEnabled} onChange={(event) => onChange({ ...settings, soundEnabled: event.target.checked })} />
-        声音提醒
-      </label>
-      <label className="toggle-row">
-        <input type="checkbox" checked={settings.alwaysOnTop} onChange={(event) => onChange({ ...settings, alwaysOnTop: event.target.checked })} />
-        窗口置顶
-      </label>
-      <label className="toggle-row">
-        <input type="checkbox" checked={settings.restoreSession} onChange={(event) => onChange({ ...settings, restoreSession: event.target.checked })} />
-        启动时恢复上次计时
-      </label>
+      <div className="duration-fields">
+        {(['focus', 'break'] as const).map(kind => {
+          const field = kind === 'focus' ? 'focusMinutes' : 'breakMinutes';
+          const minutes = settings[field];
+          return (
+            <label key={kind}>
+              {kind === 'focus' ? '专注分钟' : '休息分钟'}
+              <input
+                key={minutes}
+                type="number"
+                min="1"
+                max={kind === 'focus' ? 180 : 60}
+                defaultValue={minutes}
+                onBlur={event => {
+                  const value = clampMinutes(Number(event.target.value || minutes), kind);
+                  event.target.value = String(value);
+                  if (value !== minutes) onChange({ ...settings, preset: 'custom', [field]: value });
+                }}
+                onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+              />
+            </label>
+          );
+        })}
+      </div>
+      {toggles.map(([key, label]) => (
+        <label className="toggle-row" key={key}>
+          <input type="checkbox" checked={settings[key]}
+            onChange={event => onChange({ ...settings, [key]: event.target.checked })} />
+          {label}
+        </label>
+      ))}
+      <div className="size-row">
+        <span id="cursor-size-label">跟随猫大小</span>
+        <div role="group" aria-labelledby="cursor-size-label">
+          {cursorSizes.map(({ size, label }) => (
+            <button key={size} type="button" aria-pressed={settings.cursorSize === size}
+              onClick={() => onChange({ ...settings, cursorSize: size })}>{label}</button>
+          ))}
+        </div>
+      </div>
+      <p className="settings-note">
+        {desktopCursor ? '在计时页开启鼠标跟随，寿喜就能跟着指针走。鼠标位置和按键状态仅在本机即时使用。' : '当前仅在页面内跟随鼠标。Windows 和 Mac 桌面版支持跨应用跟随。'}
+      </p>
     </section>
   );
 }

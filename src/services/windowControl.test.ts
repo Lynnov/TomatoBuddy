@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const setAlwaysOnTop = vi.fn();
 const setDecorations = vi.fn();
+const setShadow = vi.fn();
 const setSize = vi.fn();
 const startDragging = vi.fn();
 
@@ -17,6 +18,7 @@ vi.mock('@tauri-apps/api/window', () => ({
   },
   getCurrentWindow: () => ({
     setAlwaysOnTop,
+    setShadow,
     setDecorations,
     setSize,
     startDragging,
@@ -38,6 +40,7 @@ describe('windowControl', () => {
       },
       getCurrentWindow: () => ({
         setAlwaysOnTop,
+        setShadow,
         setDecorations,
         setSize,
         startDragging,
@@ -67,6 +70,8 @@ describe('windowControl', () => {
 
     expect(setAlwaysOnTop).toHaveBeenNthCalledWith(1, true);
     expect(setDecorations).toHaveBeenNthCalledWith(1, false);
+    expect(setShadow).toHaveBeenNthCalledWith(1, false);
+    expect(setShadow).toHaveBeenNthCalledWith(2, true);
     expect(setSize).toHaveBeenNthCalledWith(1, expect.objectContaining({ width: 180, height: 150 }));
     expect(setAlwaysOnTop).toHaveBeenNthCalledWith(2, false);
     expect(setDecorations).toHaveBeenNthCalledWith(2, true);

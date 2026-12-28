@@ -1,53 +1,89 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { ActionGallery } from './components/ActionGallery';
+import { CursorBuddy, useDesktopSync } from './components/CursorBuddy';
+import { CursorSwitch } from './components/CursorSwitch';
+import { Icon } from './components/Icon';
+import { MiniWidget } from './components/MiniWidget';
 import { PixelCat } from './components/PixelCat';
 import { ReminderCard } from './components/ReminderCard';
 import { SettingsPanel } from './components/SettingsPanel';
 import { TimerDisplay } from './components/TimerDisplay';
-import { MiniWidget } from './components/MiniWidget';
 import { addCompletedFocus, ensureTodayStats, formatFocusTotal } from './domain/stats';
-import { createInitialTimer, pauseTimer, resetTimer, resumeTimer, startBreak, startFocus, startNextFocus, tickTimer } from './domain/timer';
-import type { TimerMode, TimerState, UiState, UserSettings } from './domain/types';
+import { createInitialTimer, pauseTimer, resetTimer, resumeTimer, startBreak, startFocus, tickTimer } from './domain/timer';
+import type { DailyStats, TimerMode, TimerState, UserSettings } from './domain/types';
 import { restoreTimer } from './domain/restore';
+import { desktopCursor, setCursorBuddy } from './services/cursor';
 import { loadAppStorage, saveAppStorage } from './services/storage';
 import { playGentleChime } from './services/sound';
 import { applyWindowMode } from './services/windowControl';
 
 const petMessages = ['喵，我在陪你。', '再坚持一下下。', '别忘了喝水。', '我会安静一点。'];
 
-function todayString(): string {
-  const today = new Date();
-  const year = today.getFullYear();
-  const month = String(today.getMonth() + 1).padStart(2, '0');
-  const day = String(today.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+function day(now: number): string {
+  const date = new Date(now);
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+interface Session { timer: TimerState; stats: DailyStats }
+
+// Timer and reward change atomically. Replaying a React updater has no side effects.
+function advance(session: Session, now: number, restore = false): Session {
+  const { timer, stats } = session;
+  const next = (restore ? restoreTimer : tickTimer)(timer, now);
+  const today = day(now);
+  let daily = ensureTodayStats(stats, today);
+  if (timer.mode === 'focus' && next.mode === 'focusComplete' && timer.startedAt !== null
+      && day(timer.startedAt + timer.remainingSeconds * 1000) === today) {
+    daily = addCompletedFocus(daily, timer.durationSeconds);
+  }
+  return next === timer && daily === stats ? session : { timer: next, stats: daily };
+}
+
+function initialState() {
+  const now = Date.now();
+  const data = loadAppStorage(day(now));
+  const { settings } = data;
+  const session = settings.restoreSession
+    ? advance(data, now, true)
+    : { timer: createInitialTimer(settings.focusMinutes, settings.breakMinutes), stats: data.stats };
+  return { ...data, ...session };
 }
 
 export default function App() {
-  const initial = useMemo(() => loadAppStorage(todayString()), []);
-  const [settings, setSettings] = useState<UserSettings>(initial.settings);
-  const [timer, setTimer] = useState<TimerState>(() => initial.settings.restoreSession ? restoreTimer(initial.timer, Date.now()) : createInitialTimer(initial.settings.focusMinutes, initial.settings.breakMinutes));
-  const [stats, setStats] = useState(initial.stats);
-  const [ui, setUi] = useState<UiState>(() => ({ ...initial.ui, windowMode: initial.settings.defaultMiniMode ? 'mini' : initial.ui.windowMode }));
+  const [initial] = useState(initialState);
+  const [settings, setSettings] = useState(initial.settings);
+  const [{ timer, stats }, setSession] = useState<Session>({ timer: initial.timer, stats: initial.stats });
+  const [ui, setUi] = useState(() => initial.settings.defaultMiniMode ? { ...initial.ui, windowMode: 'mini' as const } : initial.ui);
+  const [page, setPage] = useState<'timer' | 'settings' | 'gallery'>('timer');
   const [catMessage, setCatMessage] = useState<string | null>(null);
-  const [dismissedReminderMode, setDismissedReminderMode] = useState<TimerMode | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [dismissed, setDismissed] = useState<TimerMode | null>(null);
+  const [cursorError, setCursorError] = useState(false);
+  const petTimeout = useRef<number | undefined>(undefined);
+  const previous = useRef(timer.mode);
+  const tucked = settings.cursorEnabled && settings.hideCursorOnFocus && timer.mode === 'focus';
+  const following = settings.cursorEnabled && !tucked;
+  const mini = ui.windowMode === 'mini';
+  useDesktopSync(desktopCursor && following, timer.mode);
 
   useEffect(() => {
     const id = window.setInterval(() => {
-      setTimer((current) => {
-        const next = tickTimer(current, Date.now());
-        if (current.mode === 'focus' && next.mode === 'focusComplete') {
-          setStats((currentStats) => addCompletedFocus(ensureTodayStats(currentStats, todayString()), current.durationSeconds));
-          playGentleChime(settings.soundEnabled);
-        }
-        if (current.mode === 'break' && next.mode === 'breakComplete') {
-          playGentleChime(settings.soundEnabled);
-        }
-        return next;
-      });
-    }, 1000);
+      const now = Date.now();
+      setSession(current => advance(current, now));
+    }, timer.status === 'running' ? 250 : 1000);
     return () => window.clearInterval(id);
-  }, [settings.soundEnabled]);
+  }, [timer.status]);
+
+  useEffect(() => {
+    if (previous.current === timer.mode) return;
+    previous.current = timer.mode;
+    setDismissed(null);
+    if (timer.status === 'completed') {
+      playGentleChime(settings.soundEnabled);
+      setPage('timer');
+      setCatMessage(null);
+    }
+  }, [timer.mode, timer.status, settings.soundEnabled]);
 
   useEffect(() => {
     saveAppStorage({ settings, timer, stats, ui });
@@ -58,95 +94,143 @@ export default function App() {
   }, [ui.windowMode, settings.alwaysOnTop]);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('is-mini-mode', ui.windowMode === 'mini');
-    document.documentElement.classList.toggle('is-full-mode', ui.windowMode === 'full');
-    return () => {
-      document.documentElement.classList.remove('is-mini-mode', 'is-full-mode');
-    };
-  }, [ui.windowMode]);
+    if (!desktopCursor) return;
+    let current = true;
+    void setCursorBuddy(following, settings.cursorSize).catch(() => {
+      if (!current) return;
+      setCursorError(true);
+      setSettings(old => ({ ...old, cursorEnabled: false }));
+    });
+    return () => { current = false; };
+  }, [following, settings.cursorSize]);
 
   useEffect(() => {
-    setDismissedReminderMode((dismissedMode) => (dismissedMode === timer.mode ? dismissedMode : null));
-  }, [timer.mode]);
+    document.documentElement.classList.add(mini ? 'is-mini-mode' : 'is-full-mode');
+    return () => document.documentElement.classList.remove('is-mini-mode', 'is-full-mode');
+  }, [mini]);
+
+  useEffect(() => () => window.clearTimeout(petTimeout.current), []);
+  useEffect(() => {
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (mini) setUi(old => ({ ...old, windowMode: 'full' }));
+        else setPage('timer');
+      }
+    };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [mini]);
 
   function petCat() {
-    const next = petMessages[Math.floor(Math.random() * petMessages.length)];
-    setCatMessage(next);
-    window.setTimeout(() => setCatMessage(null), 1800);
+    window.clearTimeout(petTimeout.current);
+    setCatMessage(petMessages[Math.floor(Math.random() * petMessages.length)]);
+    petTimeout.current = window.setTimeout(() => setCatMessage(null), 1800);
+  }
+
+  function setTimer(next: TimerState) {
+    setSession(current => ({ ...current, timer: next }));
+  }
+
+  function updateSettings(next: UserSettings) {
+    setSettings(next);
+    if (timer.status === 'idle') setTimer(createInitialTimer(next.focusMinutes, next.breakMinutes));
   }
 
   function primaryActionLabel() {
     if (timer.status === 'running') return timer.mode === 'break' ? '暂停休息' : '暂停';
     if (timer.status === 'paused') return '继续';
+    if (timer.mode === 'focusComplete') return '开始休息';
+    if (timer.mode === 'breakComplete') return '开始下一轮';
     return '开始专注';
   }
 
   function runPrimaryAction() {
+    const now = Date.now();
     if (timer.status === 'running') {
-      setTimer(pauseTimer(timer, Date.now()));
-      return;
-    }
-    if (timer.status === 'paused') {
-      setTimer(resumeTimer(timer, Date.now()));
-      return;
-    }
-    setTimer(startFocus(timer, settings.focusMinutes, settings.breakMinutes, Date.now()));
-  }
-
-  function dismissReminder() {
-    if (timer.mode === 'focusComplete' || timer.mode === 'breakComplete') {
-      setDismissedReminderMode(timer.mode);
+      setSession(current => {
+        const next = advance(current, now);
+        return { ...next, timer: pauseTimer(next.timer, now) };
+      });
+    } else if (timer.status === 'paused') {
+      setTimer(resumeTimer(timer, now));
+    } else if (timer.mode === 'focusComplete') {
+      setTimer(startBreak(timer, now));
+    } else {
+      setTimer(startFocus(timer, settings.focusMinutes, settings.breakMinutes, now));
     }
   }
 
-  if (ui.windowMode === 'mini') {
-    return (
-      <MiniWidget
-        mode={timer.mode}
-        remainingSeconds={timer.remainingSeconds}
-        message={catMessage}
-        onPet={petCat}
-        onExpand={() => setUi({ ...ui, windowMode: 'full' })}
-      />
-    );
-  }
+  const cursor = {
+    enabled: settings.cursorEnabled,
+    tucked,
+    onToggle: () => {
+      setCursorError(false);
+      setSettings(old => ({ ...old, cursorEnabled: !old.cursorEnabled }));
+    },
+  };
 
   return (
-    <main className="app-shell">
-      <section className="buddy-card">
-        <header className="app-header">
-          <h1>TomatoBuddy</h1>
-          <button type="button" className="ghost-button" onClick={() => setSettingsOpen((open) => !open)}>设置</button>
-        </header>
-
-        <PixelCat mode={timer.mode} message={catMessage} onPet={petCat} />
-        <TimerDisplay mode={timer.mode} remainingSeconds={timer.remainingSeconds} />
-
-        <section className="stats-row" aria-label="今日统计">
-          <span>今日小鱼干：{stats.fishCount} 条</span>
-          <span>今日专注：{formatFocusTotal(stats.focusSeconds)}</span>
-        </section>
-
-        <div className="control-row">
-          <button type="button" onClick={runPrimaryAction}>{primaryActionLabel()}</button>
-          <button type="button" className="secondary" onClick={() => setTimer(resetTimer(timer, settings.focusMinutes, settings.breakMinutes))}>重置</button>
-        </div>
-
-        <button type="button" className="mini-toggle" onClick={() => setUi({ ...ui, windowMode: 'mini' })}>切换迷你挂件</button>
-
-        {settingsOpen && <SettingsPanel settings={settings} onChange={setSettings} />}
-
-        {dismissedReminderMode !== timer.mode && (
-          <ReminderCard
-            mode={timer.mode}
-            onDismiss={dismissReminder}
-            onPrimary={() => {
-              if (timer.mode === 'focusComplete') setTimer(startBreak(timer, Date.now()));
-              if (timer.mode === 'breakComplete') setTimer(startNextFocus(timer, settings.focusMinutes, settings.breakMinutes, Date.now()));
-            }}
-          />
-        )}
-      </section>
-    </main>
+    <>
+      {following && !desktopCursor && <CursorBuddy mode={timer.mode} size={settings.cursorSize} />}
+      {mini ? (
+        <MiniWidget mode={timer.mode} remainingSeconds={timer.remainingSeconds}
+          message={catMessage} onPet={petCat} cursor={cursor} onExpand={() => setUi({ ...ui, windowMode: 'full' })} />
+      ) : (
+        <main className="app-shell">
+          <section className="buddy-card" data-mode={timer.mode}>
+            <header className="app-header">
+              {page === 'timer' ? (
+                <>
+                  <h1><Icon name="tomato" size={27} />TomatoBuddy</h1>
+                  <button type="button" className="gallery-link" onClick={() => setPage('gallery')}><Icon name="paw" size={16} />动作</button>
+                  <button type="button" className="icon-button" aria-label="设置" title="设置" onClick={() => setPage('settings')}><Icon name="gear" size={21} /></button>
+                </>
+              ) : (
+                <>
+                  <button type="button" className="icon-button" aria-label="返回" onClick={() => setPage('timer')}><Icon name="back" size={22} /></button>
+                  <h1>{page === 'gallery' ? '寿喜的动作' : '设置'}</h1>
+                  <span className="header-clock">{timer.status === 'running' ? '计时中' : 'TomatoBuddy'}</span>
+                </>
+              )}
+            </header>
+            {page === 'gallery' ? <ActionGallery /> : page === 'settings' ? (
+              <SettingsPanel settings={settings} onChange={updateSettings} />
+            ) : (
+              <>
+                <div className="cat-stage">
+                  <span className="sun" aria-hidden="true" />
+                  <i className="hill" aria-hidden="true" />
+                  <PixelCat mode={timer.mode} message={catMessage} onPet={petCat} />
+                </div>
+                <TimerDisplay mode={timer.mode} remainingSeconds={timer.remainingSeconds} durationSeconds={timer.durationSeconds} />
+                <section className="stats-row" aria-label="今日统计">
+                  <span><Icon name="fish" size={21} />今日小鱼干：{stats.fishCount} 条</span>
+                  <span><Icon name="clock" />今日专注：{formatFocusTotal(stats.focusSeconds)}</span>
+                </section>
+                {timer.status === 'completed' && dismissed !== timer.mode ? (
+                  <ReminderCard mode={timer.mode} onDismiss={() => setDismissed(timer.mode)} onPrimary={runPrimaryAction} />
+                ) : (
+                  <div className="control-row">
+                    <button type="button" className="primary" onClick={runPrimaryAction}>
+                      <Icon name={timer.status === 'running' ? 'pause' : 'play'} />{primaryActionLabel()}
+                    </button>
+                    <button type="button" className="secondary" aria-label="重置" title="重置"
+                      onClick={() => setTimer(resetTimer(timer, settings.focusMinutes, settings.breakMinutes))}>
+                      <Icon name="reset" size={21} />
+                    </button>
+                  </div>
+                )}
+                <footer className="footer">
+                  <CursorSwitch {...cursor} />
+                  <button type="button" className="mini-toggle" aria-label="切换迷你挂件"
+                    onClick={() => setUi({ ...ui, windowMode: 'mini' })}><Icon name="mini" />迷你挂件</button>
+                </footer>
+                {cursorError && <p className="error" role="alert">跟随窗口未能切换，请重试。</p>}
+              </>
+            )}
+          </section>
+        </main>
+      )}
+    </>
   );
 }

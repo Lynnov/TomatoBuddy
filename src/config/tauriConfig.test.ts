@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import tauriConfig from '../../src-tauri/tauri.conf.json';
+import macConfig from '../../src-tauri/tauri.macos.conf.json';
 
 const tauriRoot = join(process.cwd(), 'src-tauri');
 
@@ -11,6 +12,15 @@ function readCapability(identifier: string) {
 }
 
 describe('tauri config', () => {
+  it('ships the macOS icons and enables transparent desktop companions', () => {
+    expect(tauriConfig.app.macOSPrivateApi).toBe(true);
+    expect(macConfig.bundle.macOS.minimumSystemVersion).toBe('13.0');
+    for (const icon of macConfig.bundle.icon) {
+      const data = readFileSync(join(tauriRoot, icon));
+      expect(data.subarray(0, 4).toString('hex')).toBe(icon.endsWith('.icns') ? '69636e73' : '89504e47');
+    }
+  });
+
   it('allows a transparent undecorated mini widget window', () => {
     const window = tauriConfig.app.windows[0];
 
@@ -29,6 +39,7 @@ describe('tauri config', () => {
         'core:window:default',
         'core:window:allow-set-always-on-top',
         'core:window:allow-set-decorations',
+        'core:window:allow-set-shadow',
         'core:window:allow-set-size',
         'core:window:allow-start-dragging',
       ]),

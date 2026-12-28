@@ -37,45 +37,25 @@ describe('mini widget styles', () => {
     expect(miniTimeBlock).toContain('#ffffff');
   });
 
-  it('sizes the SVG cat and keeps mini frame outside the cat as the drag affordance', () => {
-    const catBlock = getRuleBlock('.pixel-cat');
-    const catSvgBlock = getRuleBlock('.cat-svg');
-    const miniWidgetBlock = getRuleBlock('.is-mini-mode .mini-widget');
-    const miniCatBlock = getRuleBlock('.is-mini-mode .mini-widget .pixel-cat');
-    const miniBubbleBlock = getRuleBlock('.is-mini-mode .mini-widget .cat-bubble');
+  it('keeps the model interactive and speech above the mini timer', () => {
+    const cat = getRuleBlock('.pixel-cat');
+    const frame = getRuleBlock('.is-mini-mode .mini-widget');
+    const bubble = getRuleBlock('.is-mini-mode .mini-widget .cat-bubble');
+    expect(cat).toContain('background: transparent');
+    expect(cat).toContain('cursor: pointer');
+    expect(frame).toContain('cursor: grab');
+    expect(frame).toContain('height: 150px');
+    expect(bubble).toContain('top: 0');
+    expect(bubble).toContain('left: 50%');
+    expect(getRuleBlock('.cat-model')).toContain('width: 100%');
+    expect(getRuleBlock('.cat-svg')).toContain('width: 100%');
+  });
 
-    expect(css).not.toContain('.mini-drag-handle');
-    expect(css).not.toContain('.cat-face');
-    expect(css).not.toContain('.cat-ear');
-    expect(css).not.toContain('.cat-eye');
-    expect(css).not.toContain('.cat-mouth');
-    expect(css).not.toContain('.cat-tail');
-    expect(css).not.toContain('cat-bob');
-    expect(css).not.toContain('cat-blink');
-    expect(css).not.toContain('tail-wag');
-    expect(catBlock).toContain('width: 180px');
-    expect(catBlock).toContain('height: 180px');
-    expect(catBlock).toContain('background: transparent');
-    expect(catBlock).toContain('border: 0');
-    expect(catBlock).toContain('box-shadow: none');
-    expect(catBlock).toContain('animation: cat-idle 2.4s ease-in-out infinite');
-    expect(catSvgBlock).toContain('width: 100%');
-    expect(catSvgBlock).toContain('height: 100%');
-    expect(catSvgBlock).toContain('overflow: visible');
-    expect(catSvgBlock).toContain('filter: drop-shadow(');
-    expect(miniWidgetBlock).toContain('cursor: grab');
-    expect(miniCatBlock).toContain('width: 132px');
-    expect(miniCatBlock).toContain('height: 118px');
-    expect(miniCatBlock).toContain('transform: scale(0.7)');
-    expect(miniCatBlock).not.toContain('width: 126px');
-    expect(miniCatBlock).not.toContain('height: 126px');
-    expect(miniCatBlock).not.toContain('margin: -12px auto -10px');
-    expect(miniCatBlock).toContain('cursor: pointer');
-    expect(miniBubbleBlock).toContain('left: 50%');
-    expect(miniBubbleBlock).toContain('top: 118px');
-    expect(miniBubbleBlock).toContain('width: 132px');
-    expect(miniBubbleBlock).toContain('transform: translateX(-50%)');
-    expect(miniBubbleBlock).not.toContain('top: 0');
-    expect(miniBubbleBlock).not.toContain('left: 92px');
+  it('never captures clicks on the cursor companion or creates scrollbars', () => {
+    expect(getRuleBlock('.cursor-buddy')).toContain('pointer-events: none');
+    expect(getRuleBlock('.cursor-buddy')).toContain('width: 100vmin');
+    expect(getRuleBlock('.cursor-buddy')).toContain('height: 100vmin');
+    expect(getRuleBlock('.is-cursor-mode body')).toContain('overflow: hidden');
+    expect(css).toContain('prefers-reduced-motion: reduce');
   });
 });

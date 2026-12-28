@@ -13,13 +13,15 @@ const labels: Record<TimerMode, string> = {
 interface TimerDisplayProps {
   mode: TimerMode;
   remainingSeconds: number;
+  durationSeconds: number;
 }
 
-export function TimerDisplay({ mode, remainingSeconds }: TimerDisplayProps) {
+export function TimerDisplay({ mode, remainingSeconds, durationSeconds }: TimerDisplayProps) {
   return (
     <section className="timer-display" aria-label="计时状态">
-      <p className="timer-mode">{labels[mode]}</p>
+      <p className="timer-mode" role="status">{labels[mode]}</p>
       <p className="timer-time">{formatDuration(remainingSeconds)}</p>
+      <progress aria-label="本轮进度" value={durationSeconds - remainingSeconds} max={durationSeconds} />
     </section>
   );
 }

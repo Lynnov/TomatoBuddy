@@ -1,4 +1,4 @@
-import { defaultSettings } from '../domain/presets';
+import { cursorSizes, defaultSettings } from '../domain/presets';
 import { createDailyStats, ensureTodayStats } from '../domain/stats';
 import { createInitialTimer } from '../domain/timer';
 import type { DailyStats, TimerState, UiState, UserSettings } from '../domain/types';
@@ -26,6 +26,9 @@ export function loadAppStorage(today: string): AppStorageData {
   try {
     const parsed = JSON.parse(raw) as Partial<AppStorageData>;
     const settings = { ...defaultSettings, ...parsed.settings };
+    settings.cursorEnabled = parsed.settings?.cursorEnabled === true;
+    if (!cursorSizes.some(({ size }) => size === settings.cursorSize)) settings.cursorSize = defaultSettings.cursorSize;
+    settings.hideCursorOnFocus = parsed.settings?.hideCursorOnFocus === true;
     return {
       settings,
       timer: parsed.timer ?? createInitialTimer(settings.focusMinutes, settings.breakMinutes),

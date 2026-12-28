@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { createInitialTimer, startFocus, pauseTimer, resumeTimer, resetTimer, completeTimer, startBreak, startNextFocus } from './timer';
+import { createInitialTimer, startFocus, pauseTimer, resumeTimer, resetTimer, completeTimer, startBreak, startNextFocus, tickTimer } from './timer';
 
 describe('timer domain', () => {
+  it('keeps fractional seconds when frames arrive slightly early or late', () => {
+    const timer = startFocus(createInitialTimer(), 1, 1, 0);
+    const one = tickTimer(timer, 1005);
+    expect(tickTimer(one, 2000).remainingSeconds).toBe(58);
+    expect(tickTimer(one, 60000).mode).toBe('focusComplete');
+  });
+
+  it('does not extend a countdown when the clock goes back', () => {
+    const timer = startFocus(createInitialTimer(), 1, 1, 1000);
+    expect(tickTimer(timer, 0).remainingSeconds).toBe(60);
+  });
   it('starts a focus session from idle state', () => {
     const timer = startFocus(createInitialTimer(), 25, 5, 1000);
 

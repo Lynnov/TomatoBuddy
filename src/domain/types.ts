@@ -22,6 +22,9 @@ export interface UserSettings {
   alwaysOnTop: boolean;
   restoreSession: boolean;
   defaultMiniMode: boolean;
+  cursorEnabled: boolean;
+  cursorSize: number;
+  hideCursorOnFocus: boolean;
 }
 
 export interface DailyStats {

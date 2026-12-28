@@ -1,0 +1,72 @@
+name: TomatoBuddy macOS
+
+on:
+  push:
+    branches: [build/macos-suki-v3-20261228]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Prepare the Apple toolchain and run the web tests
+        run: |
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          rustc --version
+          npm ci
+          npm test
+      - name: Bundle using the macOS SDK
+        run: npm run tauri -- build --target universal-apple-darwin --bundles app --ci -- --locked
+      - name: Ad hoc sign and archive with macOS tools
+        run: |
+          app="src-tauri/target/universal-apple-darwin/release/bundle/macos/TomatoBuddy.app"
+          codesign --force --sign - --timestamp=none "$app"
+          codesign --verify --strict --deep --all-architectures --verbose=2 "$app"
+          ditto -c -k --keepParent "$app" TomatoBuddy-macOS-Universal.zip
+          shasum -a 256 TomatoBuddy-macOS-Universal.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: TomatoBuddy-macOS-Universal
+          path: TomatoBuddy-macOS-Universal.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+  launch:
+    needs: bundle
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: TomatoBuddy-macOS-Universal
+      - name: Open the unzipped app and check its timer window
+        run: bash tools/verify-macos.sh TomatoBuddy-macOS-Universal.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success() && hashFiles('timer.png') != ''
+        with:
+          name: timer-${{ matrix.os }}
+          path: timer.png
+          retention-days: 7

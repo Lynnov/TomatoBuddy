@@ -29,7 +29,7 @@ export function startFocus(state: TimerState, focusMinutes: number, breakMinutes
 
 export function pauseTimer(state: TimerState, now: number): TimerState {
   if (state.status !== 'running' || state.startedAt === null) return state;
-  const elapsed = Math.floor((now - state.startedAt) / 1000);
+  const elapsed = Math.max(0, Math.floor((now - state.startedAt) / 1000));
   return {
     ...state,
     mode: 'paused',
@@ -79,10 +79,12 @@ export function startNextFocus(state: TimerState, focusMinutes: number, breakMin
 
 export function tickTimer(state: TimerState, now: number): TimerState {
   if (state.status !== 'running' || state.startedAt === null) return state;
+  if (now < state.startedAt) return { ...state, startedAt: now };
   const elapsed = Math.floor((now - state.startedAt) / 1000);
+  if (elapsed === 0) return state;
   const remainingSeconds = Math.max(0, state.remainingSeconds - elapsed);
   if (remainingSeconds === 0) {
     return completeTimer({ ...state, remainingSeconds: 0 });
   }
-  return { ...state, remainingSeconds, startedAt: now };
+  return { ...state, remainingSeconds, startedAt: state.startedAt + elapsed * 1000 };
 }
