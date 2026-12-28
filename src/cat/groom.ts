@@ -72,14 +72,16 @@ export const groomVertex = `
       density = mix(1.,wet,smoothstep(49.,92.,p.z));
       float fold = length((q-vec2(145.,52.))*vec2(.039,.062));
       density *= mix(.03,1.,smoothstep(.43,1.19,fold));
-      lengthAlong = mix(3.75,6.18,cheek)*(.56+.44*smoothstep(18.,87.,length(p.xy)));
-      lift = mix(2.37,3.46,cheek);
+      // The down under the jaw is a continuation of the long chest fur.
+      float ruff = 1.-smoothstep(-140.,-98.,p.y);
+      lengthAlong = mix(3.75,6.18,cheek)*(.56+.44*smoothstep(18.,87.,length(p.xy)))+5.4*ruff;
+      lift = mix(2.37,3.46,cheek)+5.27*ruff;
     #elif defined(EAR)
       brush = vec3(.48+.006*p.x,-.80-.005*p.y,.25+.012*p.z);
       density = (.15+.85*smoothstep(.622,.776,color.g/max(color.r,.01))) *
         (1.-.76*smoothstep(.53,.72,uv.y));
-      lengthAlong = 3.48;
-      lift = 2.19;
+      lengthAlong = 4.13;
+      lift = 2.32;
     #elif defined(TORSO)
       vec3 q = p/170.;
       bool left = q.x<0.;

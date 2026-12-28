@@ -1,17 +1,11 @@
 import {
   DataTexture, DirectionalLight, HemisphereLight, LinearFilter, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, OrthographicCamera, PlaneGeometry, Scene, WebGLRenderer,
+  MeshStandardMaterial, PlaneGeometry, Scene, WebGLRenderer,
 } from 'three';
-import type { Pose } from './actions';
+import { createStage, type Frame } from './stage';
+export type { Frame } from './stage';
 import { createCat } from './rig';
 import { studioLight } from './studioLight';
-
-export interface Frame {
-  pose: Pose;
-  yaw: number;
-  lookX?: number;
-  lookY?: number;
-}
 
 function groundShadow() {
   const data = new Uint8Array(64 * 64 * 4);
@@ -32,17 +26,28 @@ function groundShadow() {
 }
 
 export function createView(canvas: HTMLCanvasElement, small: boolean) {
-  const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power' });
+  const options: WebGLContextAttributes = { alpha: true, antialias: true, powerPreference: 'low-power' };
+  // Some virtual Macs expose the WebGL 2 interface but immediately return a
+  // lost context. Reject it before Three reads a null shader precision table.
+  const gl = canvas.getContext('webgl2',options);
+  if (!gl || gl.isContextLost() || !gl.getContextAttributes() ||
+      !gl.getShaderPrecisionFormat(gl.VERTEX_SHADER,gl.HIGH_FLOAT)) {
+    throw new Error('No usable WebGL 2 context');
+  }
+  const renderer = new WebGLRenderer({ canvas, context: gl, ...options });
   const scene = new Scene();
-  const camera = new OrthographicCamera(-2, 2, 2, -2, 0.1, 50);
   // A software WebGL path can spend more than a second instancing individual
   // hairs. It still gets the groomed, layered coat used by the small window.
-  const gl = renderer.getContext();
   const info = gl.getExtension('WEBGL_debug_renderer_info');
   const driver = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
   const software = /swiftshader|llvmpipe|softpipe|software rasterizer|basic render driver/i.test(driver);
   const cat = createCat(small,!small && !software);
-  const fill = !small && !software ? studioLight(renderer,camera) : undefined;
+  const stage = createStage(cat);
+  const fill = !small && !software ? studioLight(renderer,stage.camera) : undefined;
+  let useFill = !!fill;
+  let checkFrame = true;
+  let shaderFailed = false;
+  renderer.debug.onShaderError = () => { shaderFailed = true; };
   const shadow = groundShadow();
   scene.add(shadow, cat.root, new HemisphereLight(0xfff8f1, 0xffe1d1, 1.58));
   const contacts = [...cat.paws,cat.tail].map(paw => {
@@ -79,28 +84,31 @@ export function createView(canvas: HTMLCanvasElement, small: boolean) {
       }
     });
   }
-  let center = 1.68, extent = 2.06;
 
+  // A WebGL 2 object can exist even when the WebView cannot draw to its
+  // framebuffer. Check only our own canvas on the first frame after sizing.
+  function painted() {
+    if (!gl || shaderFailed || gl.isContextLost()) return false;
+    const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+    const side = Math.min(96,Math.floor(Math.min(w,h)*.55));
+    if (side < 2) return true;
+    const pixels = new Uint8Array(side*side*4);
+    gl.readPixels((w-side)>>1, (h-side)>>1, side, side, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    let count = 0;
+    for (let i=0; i<pixels.length; i+=4) {
+      if (pixels[i+3]>144 && pixels[i]>21 && ++count>side*side*.018) return true;
+    }
+    return false;
+  }
   function resize(width: number, height: number, dpr: number) {
     renderer.setPixelRatio(Math.min(2, Math.max(dpr, small ? 2 : 1.5)));
     renderer.setSize(width, height, false);
     fill?.resize();
-    const aspect = width / height;
-    camera.left = -2 * aspect;
-    camera.right = 2 * aspect;
-    camera.updateProjectionMatrix();
+    stage.resize(width,height);
+    checkFrame = true;
   }
-  function draw({ pose, yaw, lookX = 0, lookY = 0 }: Frame, t: number, blend: number) {
-    const standing = pose === 'walk' || pose === 'run' || pose === 'stretch';
-    center += ((pose === 'sleep' ? 1.01 : standing ? 1.43 : pose === 'both' ? 1.72 : 1.546) - center) * blend;
-    extent += ((standing ? 2.31 : pose === 'sleep' ? 1.77 : pose === 'both' || pose === 'fish' ? 1.98 : 1.839) - extent) * blend;
-    camera.zoom = 2 / extent;
-    camera.updateProjectionMatrix();
-    camera.position.set(0, center + .78, 10);
-    camera.lookAt(0, center, 0);
-    const turn = yaw - cat.root.rotation.y;
-    cat.root.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * blend;
-    cat.animate(pose, t, lookX, lookY, blend);
+  function draw(frame: Frame, t: number, blend: number) {
+    stage.draw(frame, t, blend);
     seat.position.set(cat.haunch.x,.001,cat.haunch.z);
     seat.material.opacity = Math.min(.866,Math.max(0,(1.15-cat.haunch.y)*2));
     for (const { paw, mark } of contacts) {
@@ -108,8 +116,15 @@ export function createView(canvas: HTMLCanvasElement, small: boolean) {
       mark.material.opacity = Math.max(0, 1.246 - paw.position.y * 2.9);
       if (paw === cat.tail) mark.material.opacity = Math.max(0, 1.84-paw.position.y*3.16);
     }
-    if (fill) fill.draw(scene);
-    else renderer.render(scene, camera);
+    if (useFill && fill) {
+      fill.draw(scene);
+      if (checkFrame && !painted()) useFill = false;
+    }
+    if (!useFill) {
+      renderer.render(scene, stage.camera);
+      if (checkFrame && !painted()) throw new Error('WebGL could not draw the cat');
+    }
+    checkFrame = false;
   }
   function dispose() {
     cat.dispose();

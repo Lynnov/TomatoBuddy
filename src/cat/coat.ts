@@ -20,18 +20,18 @@ const portrait = `
     float x = abs(u);
     float y = 166. - p.y;
     float z = p.z;
-    float w = 1.56*sin(u*.127+y*.08) + .96*cos(y*.244+z*.13) + .7*sin(u*.38+z*.1) + tuft*6.5;
+    float w = 1.65*sin(u*.127+y*.08) + 1.13*cos(y*.244+z*.13) + .72*sin(u*.38+z*.1) + tuft*8.5;
     float side = 1. - smoothstep(-64.,92.,z);
-    float edge = 108. + 26.*exp(-pow(abs(x-25.)*.035,2.)) + 86.*side + 9.*side*side + w*1.45;
+    float edge = 108. + 31.*exp(-pow(abs(x-25.)*.035,2.)) + 86.*side + 8.*side*side + w*1.37;
     // Apricot lightning bolt in the dark crown, flanked by two lighter wisps.
     float middle = 9. + 5.*cos((y-61.)*.061) - (y-68.)*.157;
     float bolt = min(19. + 0.085*(y-86.), (y-62.)*.577) - abs(u-middle);
-    float tuftEdge = min(9.,(y-98.)*.41) - abs(x - (38.-(y-99.)*.196));
+    float tuftEdge = min(11.,(y-98.)*.46) - abs(x - (37.-(y-99.)*.186));
     float cap = min(edge-y, max(75.-z, min(-bolt, -tuftEdge) + w*.58));
     // Small spot over the very top of the head, visible again at the nape.
     float spot = length(vec2((u+17.+.07*z)*2.92,z*.696)) - 65. + w*2.;
     cap = min(cap,spot);
-    vec3 honey = mix(vec3(.923,.704,.506),vec3(.849,.634,.439),smoothstep(125.,228.,y));
+    vec3 honey = mix(vec3(.929,.705,.507),vec3(.883,.653,.456),smoothstep(125.,228.,y));
     vec3 dark = vec3(.355,.297,.282);
     float sweep = 169. + .181*(x-97.) + .0031*(x-98.)*(x-98.) + 3.74*smoothstep(103.,136.,x);
     float width = (6.5+3.25*smoothstep(109.,139.,x))*smoothstep(12.,52.,z);
@@ -40,12 +40,12 @@ const portrait = `
     marking = mix(marking,dark,smoothstep(-5.,6.,stripe)*.783);
     // Ivory blaze from the nose bridge into the white bib.
     float d = y-117.;
-    float blaze = min(d*.61,d*(.155+max(0.,d)*.00376)-abs(u+.69*sin(y*.09)));
-    float jaw = 251.-.0041*(x-103.)*(x-103.);
-    float white = max(min(blaze,z-87.),y-mix(jaw,204.,side*.917));
+    float blaze = min(d*.61,d*(.201+max(0.,d)*.00371)-abs(u+.69*sin(y*.09)));
+    float jaw = 246.-.0044*(x-105.)*(x-105.);
+    float white = max(min(blaze,z-87.),y-mix(jaw,202.,side*.911));
     white = min(white, 111.+z+.0014*x*x + w);
     vec3 ivory = mix(vec3(.965,.885,.814), vec3(1.,.936,.824),smoothstep(177.,263.,y));
-    vec3 fur = mix(marking,ivory,smoothstep(-8.,8.,white + w*.62));
+    vec3 fur = mix(marking,ivory,smoothstep(-11.,11.,white + w*.71));
     vec2 freckle = vec2(x-32., y-227.-.169*(x-32.));
     vec2 pore = mod(freckle+3.,6.)-3.;
     float muzzle = 1.-smoothstep(2.,19.,length(freckle));
@@ -53,7 +53,7 @@ const portrait = `
     float dist = length(vec2((x-67.)/35.,(y-179.)/33.5));
     float shadow = 1. - smoothstep(.90,1.23,dist);
     float brow = 1. - smoothstep(.8,1.49,dist);
-    float socket = .283*shadow + .31*brow*(1.-smoothstep(151.,193.,y));
+    float socket = .275*shadow + .293*brow*(1.-smoothstep(151.,193.,y));
     float tear = exp(-.015*pow(abs(x-34.),2.)-.004*pow(abs(y-197.),2.));
     socket += .155*tear;
     return fur * (1. - socket*smoothstep(54.,85.,z)*(1.-.88*blink));
@@ -131,10 +131,20 @@ const fragmentShader = `
     col *= 1.-shade*velvet;
     col += sheen*vec3(1.,.933,.852);
     col += velvet*vec3(1.,.92,.86)*(.046*pow(top,4.)+.047*rim);
-    float contrast = mix(.194,.051,smoothstep(.53,.965,paint.r));
+    #ifdef PORTRAIT
+      // The chin picks up warm bounce from the white bib as it turns.
+      float chin = (1.-smoothstep(-139.,-89.,point.y))*smoothstep(.53,.84,paint.r);
+      col = mix(col,paint*vec3(.88,.85,.816),chin*.694);
+    #endif
+    float contrast = mix(.213,.076,smoothstep(.53,.965,paint.r));
+    #ifdef EAR
+      contrast *= 1.146;
+    #elif defined(PORTRAIT)
+      contrast += .038*(1.-smoothstep(.83,.948,paint.r));
+    #endif
     col += (nap*contrast + .026*strand.y)*(.554+.446*density);
     #if defined(GUARD)
-      float lit = (variation.z-.506)*(.239-.140*paint.r);
+      float lit = (variation.z-.506)*(.259-.139*paint.r);
       col += vec3(1.,.943,.879)*(lit+.032*height);
       float alpha = (.279+.137*variation.y+.01*rim)*density*(1.-.45*height);
       gl_FragColor = vec4(col,alpha);

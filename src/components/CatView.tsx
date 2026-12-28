@@ -3,6 +3,8 @@ import type { Frame } from '../cat/scene';
 import { cursorSizes } from '../domain/presets';
 
 const cursorSide = Math.max(...cursorSizes.map(({ size }) => size));
+type Renderer = 'webgl2' | 'cpu' | 'portrait';
+const withoutWebGL = (): Renderer => window.CanvasRenderingContext2D ? 'cpu' : 'portrait';
 
 interface CatViewProps extends Frame {
   small?: boolean;
@@ -15,25 +17,39 @@ export function CatView({ pose, yaw, motion, small = false, trackEyes, fallback 
   const canvas = useRef<HTMLCanvasElement>(null);
   const ownFrame = useRef<Frame>({ pose, yaw });
   const frame = motion ?? ownFrame;
-  const [failed, setFailed] = useState(!window.WebGL2RenderingContext);
+  const [renderer, setRenderer] = useState<Renderer>(() => window.WebGL2RenderingContext ? 'webgl2' : withoutWebGL());
   useEffect(() => { Object.assign(ownFrame.current, { pose, yaw }); }, [pose, yaw]);
 
   useEffect(() => {
     const element = canvas.current;
-    if (!element || failed) return;
+    if (!element || renderer === 'portrait') return;
     let cancelled = false;
     let release: (() => void) | undefined;
-    const loseContext = () => setFailed(true);
+    const loseContext = () => {
+      if (!cancelled) setRenderer(renderer === 'webgl2' ? withoutWebGL() : 'portrait');
+    };
     element.addEventListener('webglcontextlost', loseContext);
-    void import('../cat/scene').then(({ createView }) => {
+    const load = renderer === 'webgl2'
+      ? import('../cat/scene').then(m => m.createView)
+      : import('../cat/software').then(m => m.createSoftwareView);
+    void load.then(createView => {
       if (cancelled) return;
       const surface = element;
       const view = createView(surface, small);
+      release = view.dispose;
       let last = 0, id = 0;
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+      let width = 0, height = 0, ratio = 0;
       function resize() {
-        view.resize(surface.clientWidth || 180, surface.clientHeight || 180, window.devicePixelRatio);
-        last = 0;
+        const w = surface.clientWidth || 180, h = surface.clientHeight || 180;
+        if (w === width && h === height && ratio === window.devicePixelRatio) return;
+        width = w;
+        height = h;
+        ratio = window.devicePixelRatio;
+        try {
+          view.resize(width, height, ratio);
+          last = 0;
+        } catch { loseContext(); }
       }
       // The square cursor window can change size while it is visible. Keep the
       // buffer stable so WebKit does not drop its composited layer on resize.
@@ -56,19 +72,24 @@ export function CatView({ pose, yaw, motion, small = false, trackEyes, fallback 
       }
       let previous = '';
       function tick(now: number) {
+        if (cancelled) return;
         const current = frame.current;
         const still = current.pose === 'sit' || current.pose === 'sleep';
-        const interval = 1000 / (still ? 15 : 30);
+        const interval = 1000 / (renderer === 'cpu' ? (still ? 12 : 24) : (still ? 15 : 30));
         const key = current.pose + (motion && !reduced.matches ? '' : current.yaw);
         if (!last || key !== previous || (!reduced.matches && now - last >= interval - 1)) {
           const blend = !last || reduced.matches ? 1 : 1 - Math.exp(-Math.max(8, now - last) / 72);
-          view.draw(current, reduced.matches ? 0.24 : now / 1000, blend);
+          try {
+            view.draw(current, reduced.matches ? .24 : now / 1000, blend);
+          } catch {
+            loseContext();
+            return;
+          }
           previous = key;
           last = now;
         }
         id = window.requestAnimationFrame(tick);
       }
-      id = window.requestAnimationFrame(tick);
       release = () => {
         window.cancelAnimationFrame(id);
         window.removeEventListener('mousemove', aim);
@@ -76,13 +97,18 @@ export function CatView({ pose, yaw, motion, small = false, trackEyes, fallback 
         observer?.disconnect();
         view.dispose();
       };
-    }).catch(() => { if (!cancelled) setFailed(true); });
+      // A newly opened macOS window may not have received an animation
+      // callback yet. Draw the first pose as soon as the surface is sized.
+      tick(performance.now());
+    }).catch(loseContext);
     return () => {
       cancelled = true;
       element.removeEventListener('webglcontextlost', loseContext);
       release?.();
     };
-  }, [failed, frame, small, trackEyes]);
+  }, [renderer, frame, small, trackEyes]);
 
-  return failed ? <>{fallback}</> : <canvas className="cat-model" aria-hidden="true" ref={canvas} data-pose={pose} />;
+  // WebGL and 2D contexts are exclusive for the lifetime of a canvas.
+  return renderer === 'portrait' ? <>{fallback}</> :
+    <canvas key={renderer} className="cat-model" aria-hidden="true" ref={canvas} data-renderer={renderer} data-pose={pose} />;
 }

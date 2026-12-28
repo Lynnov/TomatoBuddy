@@ -42,9 +42,14 @@ const fragment = `
       texture2D(subject,vUv+h*vec2(.94,-.39))+
       texture2D(subject,vUv+h*vec2(.39,.94))+
       texture2D(subject,vUv+h*vec2(-.94,.39));
-    vec4 colour=mix(base,around*.25,.53);
+    vec4 colour=mix(base,around*.25,.435);
     float z=texture2D(depths,vUv).r;
-    if(z<.999)colour.rgb*=1.-vec3(.193,.254,.28)*ambient(z);
+    if(z<.999) {
+      // Pale fibres scatter the fill light into a crease. A depth step alone
+      // would trace a hard dark line across the entire white ruff.
+      float down=smoothstep(.544,.812,base.r)*smoothstep(.352,.618,base.b);
+      colour.rgb*=1.-vec3(.193,.254,.28)*ambient(z)*(1.-.884*down);
+    }
     gl_FragColor=colour;
   }`;
 

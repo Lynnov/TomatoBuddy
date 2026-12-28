@@ -5,11 +5,13 @@ import WebKit
 // macOS runner. All diagnostics live in this test process, outside the app.
 final class Diagnostics: NSObject, WKScriptMessageHandler {
     var ready = false
+    var painted = false
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
         guard let text = message.body as? String else { return }
         print("[WK] \(text.prefix(1600))")
         if text.hasPrefix("app ") { ready = true }
+        if text.hasPrefix("paint ") { painted = true }
     }
 }
 
@@ -36,12 +38,24 @@ let script = #"""
     addEventListener(name,e=>log(name,e.statusMessage),true)
   const get = HTMLCanvasElement.prototype.getContext
   let draws = 0, frames = 0, firstPaint = null, active = null
+  const put = CanvasRenderingContext2D.prototype.putImageData
+  CanvasRenderingContext2D.prototype.putImageData = function(image,...args) {
+    put.call(this,image,...args)
+    if (!this.canvas.classList.contains("cat-model") || firstPaint!==null) return
+    const pixels = image.data
+    let ink=0
+    for(let k=0;k<pixels.length;k+=16) if(pixels[k+3]>180 && pixels[k]>30) ink++
+    if (ink>image.width*image.height*.012) {
+      firstPaint=stamp()
+      log("paint cpu",firstPaint,"ms, samples",ink)
+    }
+  }
   log("WebGL2 interface",typeof WebGL2RenderingContext)
   HTMLCanvasElement.prototype.getContext = function(kind,...options) {
     const gl = get.call(this,kind,...options)
     if (kind!=="webgl2" || (gl && gl === active)) return gl
     log("getContext",stamp(),!!gl)
-    if(!gl) return gl
+    if(!gl || gl.isContextLost() || !gl.getContextAttributes()) return gl
     active = gl
     const extension = gl.getExtension("WEBGL_debug_renderer_info")
     log("renderer",extension ? gl.getParameter(extension.UNMASKED_RENDERER_WEBGL) : "unknown",
@@ -74,7 +88,10 @@ let script = #"""
     let pixels=0, sum=0
     for (let i=3;i<bytes.length;i+=4) if(bytes[i]>126){pixels++;sum+=bytes[i-2]}
     log("frame",frames,stamp(),{w,h,draws,pixels,sum,err,readError:gl.getError(),lost:gl.isContextLost()})
-    if (pixels>0 && firstPaint===null) firstPaint=stamp()
+    if (pixels>64 && firstPaint===null) {
+      firstPaint=stamp()
+      log("paint webgl2",firstPaint,"ms, samples",pixels)
+    }
   })
   for (const delay of [500,2000,7500,13000]) setTimeout(()=>{
     const view = document.querySelector(".pixel-cat")
@@ -112,11 +129,6 @@ while Date() < deadline {
     RunLoop.current.run(until:Date().addingTimeInterval(0.2))
 }
 if !probe.ready { print("Timer page did not start"); exit(1) }
-if CGPreflightScreenCaptureAccess() {
-    let screenshot = Process()
-    screenshot.executableURL = URL(fileURLWithPath:"/usr/sbin/screencapture")
-    screenshot.arguments = ["-x","-o","-l",String(window.windowNumber),"webview.png"]
-    try? screenshot.run()
-    if screenshot.isRunning { screenshot.waitUntilExit() }
-}
+if !probe.painted { print("No visible WebGL or CPU frame was produced"); exit(1) }
+print("PASS: production assets produced a visible frame in WKWebView")
 exit(0)

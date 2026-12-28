@@ -1,0 +1,149 @@
+import {
+  Color, Matrix3, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, ShaderMaterial, Vector3,
+} from 'three';
+import { createCat } from './rig';
+import { createStage, type Frame } from './stage';
+import { createRaster, stride, type Lens } from './raster';
+import { body, portrait } from './softwarePaint';
+import { ramp } from './surface';
+
+type Cat = ReturnType<typeof createCat>;
+type Raster = ReturnType<typeof createRaster>;
+
+// Fallback for a WebView with no WebGL 2 context. Keep the same skeleton,
+// surface nets, eyelids, ears and tail. Canvas is only the output framebuffer.
+function prepare(mesh: Mesh, cat: Cat) {
+  const { geometry, material, name } = mesh;
+  const { position, normal, color, uv, lid } = geometry.attributes;
+  const indices = geometry.index!.array;
+  const points = new Float32Array(position.count * stride);
+  const pigment = new Float32Array(position.count * 3);
+  const uniforms = material instanceof ShaderMaterial ? material.uniforms : {};
+  const fibers: Uint8Array | null = uniforms.flock?.value.image.data ?? null;
+  const lens: Lens | null = lid ? { gaze: uniforms.gaze.value, blink: 0 } : null;
+  const flat = material instanceof MeshBasicMaterial;
+  const opacity = flat ? material.opacity : 1;
+  const base = flat || material instanceof MeshStandardMaterial
+    ? material.color.clone().convertLinearToSRGB() : new Color(1,1,1);
+  const head = name === 'cheeks';
+  const socket = head ? new Float32Array(position.count) : null;
+  const dynamic = name === 'sculpt';
+  const matrix = new Matrix4(), normals = new Matrix3();
+  const joints = dynamic ? {
+    spine: uniforms.spine.value, chin: uniforms.chin.value, seated: 1,
+    footL: uniforms.footL.value, footR: uniforms.footR.value,
+    shoulderR: uniforms.shoulderR.value, tailEnd: uniforms.tailEnd.value,
+  } : null;
+  let revision = -1;
+  for (let i=0; i<position.count && !dynamic; ++i) {
+    if (socket) {
+      socket[i] = portrait(pigment, i*3, position.getX(i), position.getY(i), position.getZ(i), color.getX(i));
+    } else if (color) {
+      pigment[i*3]=color.getX(i); pigment[i*3+1]=color.getY(i); pigment[i*3+2]=color.getZ(i);
+    } else base.toArray(pigment,i*3);
+  }
+  function render(raster: Raster, camera: Matrix4, scale: number, cx: number, cy: number) {
+    if (!mesh.visible || !mesh.parent?.visible) return;
+    const m = matrix.multiplyMatrices(camera,mesh.matrixWorld).elements;
+    const n = normals.getNormalMatrix(matrix).elements;
+    const count = dynamic ? cat.vertexCount : position.count;
+    if (lens) lens.blink = uniforms.blink.value;
+    if (joints && geometry.index!.version !== revision) {
+      joints.seated = uniforms.seated.value;
+      for (let i=0; i<count; ++i) {
+        body(pigment,3*i,position.getX(i),position.getY(i),position.getZ(i),joints);
+      }
+      revision = geometry.index!.version;
+    }
+    for (let i=0, j=0, p=0; i<count; ++i,j+=stride,p+=3) {
+      let x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+      if (lens) {
+        x += (lid.getX(i)-x)*lens.blink;
+        y += (lid.getY(i)-y)*lens.blink;
+        z += (lid.getZ(i)-z)*lens.blink;
+      }
+      points[j] = cx+scale*(m[0]*x+m[4]*y+m[8]*z+m[12]);
+      points[j+1] = cy-scale*(m[1]*x+m[5]*y+m[9]*z+m[13]);
+      points[j+2] = m[2]*x+m[6]*y+m[10]*z+m[14];
+      if (lens) {
+        points[j+3] = uv.getX(i);
+        points[j+4] = uv.getY(i);
+        continue;
+      }
+      const r = pigment[p], g = pigment[p+1], b = pigment[p+2];
+      let key=1, light=1, sheen=0;
+      if (!flat) {
+        const a=normal.getX(i), h=normal.getY(i), c=normal.getZ(i);
+        const nx=n[0]*a+n[3]*h+n[6]*c, ny=n[1]*a+n[4]*h+n[7]*c, nz=n[2]*a+n[5]*h+n[8]*c;
+        const inv = 1/Math.sqrt(Math.max(1e-8,nx*nx+ny*ny+nz*nz));
+        key = ramp(-.94,1,(-.326*nx+.717*ny+.614*nz)*inv);
+        const top = Math.min(1,Math.max(0,.56+.56*ny*inv));
+        const rim = (1-Math.min(1,Math.abs(nz)*inv))**2;
+        if (fibers) {
+          const velvet = 1-ramp(.4,.752,r);
+          light -= velvet*(.118+.165*(1-ramp(-.84,.32,z)));
+          sheen = (.009+.022*top)*key+rim*(.017+.098*top)+velvet*(.046*top**4+.047*rim);
+          if (socket) {
+            light *= 1-socket[i]*(1-.93*uniforms.blink.value);
+            key = Math.max(key,(1-ramp(-.83,-.59,y))*.36);
+            key = Math.max(key,ramp(.2,.49,z)*ramp(-.012,.14,y)*.835*(1-velvet));
+          }
+          // Anchor the nap to the surface, not to the display or the camera.
+          points[j+6] = x*281+2.3*Math.sin(y*29+z*17);
+          points[j+7] = y*281+2.2*Math.sin(z*23+x*42);
+          points[j+8] = z*281+2.1*Math.sin(x*37+y*27);
+          points[j+9] = Math.abs(a)>Math.abs(c) ? Math.abs(h)>Math.abs(a) ? 1 : 0 : Math.abs(h)>Math.abs(c) ? 1 : 2;
+        } else light = 1.02;
+      }
+      points[j+3] = 255*(r*light*(.748+.25*key)+sheen);
+      points[j+4] = 255*(g*light*(.631+.369*key)+sheen*.933);
+      points[j+5] = 255*(b*light*(.552+.448*key)+sheen*.852);
+    }
+    if (flat) raster.stroke(points,position.count,opacity);
+    else raster.triangles(points,indices,Math.min(indices.length,geometry.drawRange.count),fibers,lens);
+  }
+  return { render, transparent: opacity < 1 };
+}
+
+export function createSoftwareView(canvas: HTMLCanvasElement, small: boolean) {
+  const context = canvas.getContext('2d',{alpha:true});
+  if (!context) throw new Error('No drawing surface');
+  const cat = createCat(small,false);
+  const stage = createStage(cat);
+  const parts: ReturnType<typeof prepare>[] = [];
+  cat.root.traverse(obj => {
+    if (obj instanceof Mesh && obj.name!=='nap') parts.push(prepare(obj,cat));
+  });
+  parts.sort((a,b) => Number(a.transparent)-Number(b.transparent));
+  const contact = new Vector3();
+  const paws = [...cat.paws, cat.tail];
+  let raster: Raster;
+  function resize(width: number, height: number, dpr: number) {
+    const scale = Math.min(Math.min(2,Math.max(1.6,dpr)),576/Math.max(width,height));
+    canvas.width = Math.max(1,Math.round(width*scale));
+    canvas.height = Math.max(1,Math.round(height*scale));
+    raster = createRaster(context!,canvas.width,canvas.height);
+    stage.resize(width,height);
+  }
+  function draw(frame: Frame, t: number, blend: number) {
+    stage.draw(frame,t,blend);
+    cat.root.updateMatrixWorld(true);
+    stage.camera.updateMatrixWorld(true);
+    const camera = stage.camera.matrixWorldInverse;
+    const scale = canvas.height*stage.camera.zoom/4;
+    const cx=canvas.width/2, cy=canvas.height/2;
+    raster.clear();
+    contact.set(0,0,0).applyMatrix4(camera);
+    raster.shadow(cx,cy-contact.y*scale,1.91*scale,.142*scale,.298);
+    for(const paw of paws) {
+      contact.copy(paw.position);
+      contact.y = .001;
+      contact.applyMatrix4(cat.root.matrixWorld).applyMatrix4(camera);
+      raster.shadow(cx+scale*contact.x,cy-scale*contact.y,.54*scale,.053*scale,
+        paw===cat.tail ? 1.35-paw.position.y*2.82 : .819-paw.position.y*2.22);
+    }
+    for (const part of parts) part.render(raster,camera,scale,cx,cy);
+    raster.present();
+  }
+  return { resize, draw, dispose: cat.dispose };
+}

@@ -5,7 +5,7 @@ import { ramp, spline, surface } from './surface';
 // Spine at rest. It starts inside the haunch, wraps around the left side
 // and rests next to the forepaw. The last rings form a rounded, seamless tip.
 const curl = [
-  [.19,.59,-.93],[.085,.372,-1.235],[-.365,.307,-1.157],[-.745,.308,-.916],
+  [.19,.59,-.965],[.085,.372,-1.18],[-.365,.307,-1.153],[-.745,.308,-.916],
   [-.864,.319,-.576],[-.891,.32,-.069],[-.877,.323,.239],[-.789,.322,.537],
 ];
 const { PI, sin, cos } = Math;
@@ -22,8 +22,8 @@ export function createTail(root: Group, material: ShaderMaterial, small: boolean
     const along = t*(rings+cap)/rings;
     const stripe = along - .173*cos(a-.846)*cos(Math.max(0,t*(rings+cap)-rings)*PI/(2*cap)) - .006*sin(5*a);
     const amber = Math.max(
-      ramp(.755,.802,stripe) * (1-ramp(.95,.995,stripe)),
-      ramp(.271,.305,along+.013*cos(a))*(1-ramp(.357,.389,along+.012*cos(a))),
+      ramp(.781,.829,stripe) * (1-ramp(.944,.998,stripe)),
+      ramp(.282,.318,along+.013*cos(a))*(1-ramp(.375,.413,along+.012*cos(a))),
       ramp(.556,.581,along+.024*cos(a))*(1-ramp(.615,.656,along+.024*cos(a))),
     );
     const tint = mixColor(sable,apricot,amber);

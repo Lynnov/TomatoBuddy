@@ -25,14 +25,21 @@ export function foldedEars(head: Group, material: ShaderMaterial, small: boolean
   const geo = surface(small ? 24 : 56, small ? 27 : 55, (s, t) => {
     const u = s * (folds[0].length - 1), v = t * (folds.length - 1);
     const [x, y, z] = spline(folds.map(row => spline(row, u)), v);
-    const lining = ramp(5.51,6.06,v) * (1-ramp(9.93,11,v)) * ramp(.78,1.51,u) * (1-ramp(5.14,5.61,u));
-    const blush = ramp(4.09,5.13,u) * ramp(8.06,9.88,v);
+    const lining = ramp(5.4,6.07,v) * (1-ramp(10.14,11,v)) * ramp(.78,1.51,u) * (1-ramp(5.31,5.78,u));
+    const blush = ramp(4.03,5.02,u) * ramp(8.06,9.88,v);
     const pocket = .425+.56*ramp(7.67,10.62,v)+.384*(1-ramp(6.21,7.78,v));
-    const pink = mixColor([.627,.408,.339], [.679,.41,.314], blush).map(c => c*pocket);
+    const inlet = 1-.387*Math.exp(-(((u-4.7)/.59)**2+((v-9.45)/.887)**2));
+    const pink = mixColor([.637,.411,.345], [.747,.461,.353], blush).map(c => c*pocket*inlet);
     const dark = .965 - .24*ramp(4.82,6,v) - .50*ramp(0,2.46,2.46-u) +
       .113*ramp(.5,2.9,v) - .264*ramp(4.6,6,u)*ramp(3.38,7,v) - .18*ramp(5.7,7.6,u);
-    const tint = mixColor(sable.map(c => c * dark), pink, lining);
-    return { point: local(x,y,z).sub(hinge), tint };
+    const tint = mixColor(sable.map(c => c * (dark+.034)), pink, lining);
+    // The outer lip curls towards the back, revealing the rounded concha
+    // in profile while leaving the inner attachment firmly inside the head.
+    const roll = ramp(1.44,4.32,u)*(1-ramp(5.2,7.76,u))*ramp(1.25,5.99,v);
+    const lift = ramp(2.01,4.83,u)*(1-ramp(5.01,6.16,u))*ramp(2.5,6.24,v)*(1-ramp(8.03,10.31,v));
+    const cup = ramp(3.88,5.1,u)*(1-ramp(5.26,6.07,u))*ramp(8.36,9.81,v);
+    const lobe = Math.exp(-(((u-3.34)/.84)**2+((v-6.37)/2.32)**2));
+    return { point: local(x-2.61*roll+4.76*cup,y-4.32*lift-1.36*cup+3.05*lobe,z-15.31*roll).sub(hinge), tint };
   });
   const ears = [-1,1].map(side => {
     const joint = new Group();
