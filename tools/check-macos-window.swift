@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 import ScreenCaptureKit
@@ -123,45 +124,81 @@ func sampleActions(_ app: NSRunningApplication, _ windowID: Int) {
     func pause(_ duration: TimeInterval) {
         RunLoop.current.run(until: Date().addingTimeInterval(duration))
     }
-    // Deliver through the normal window hit test. Direct-to-PID events can
-    // be dropped by AppKit before WebKit sees a press. Refuse every press
-    // unless the exact launched window is frontmost at its intended point.
-    func frontmost(_ point: CGPoint) -> Bool {
-        guard app.isActive, !app.isTerminated, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String:Any]]
-        else { return false }
-        for w in windows {
-            guard let b = w[kCGWindowBounds as String] as? [String:NSNumber],
-                  let x = b["X"], let y = b["Y"], let width = b["Width"], let height = b["Height"],
-                  (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0 else { continue }
-            let rect = CGRect(x: x.doubleValue, y: y.doubleValue, width: width.doubleValue, height: height.doubleValue)
-            if rect.contains(point) {
-                return (w[kCGWindowOwnerPID as String] as? Int) == Int(pid)
-                    && (w[kCGWindowNumber as String] as? Int) == windowID
-            }
+    // WKWebView buttons can be owned by WebContent instead of the host.
+    // Restrict traversal to the windows of the exact app opened by this test.
+    // Every press targets a named button or the proved window + PID, never a
+    // desktop mouse position. Do not use system-wide accessibility or events.
+    let host = AXUIElementCreateApplication(pid)
+    func attribute(_ node: AXUIElement, _ key: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(node, key as CFString, &value) == .success else { return nil }
+        return value
+    }
+    func children(_ node: AXUIElement) -> [AXUIElement] {
+        (attribute(node, "AXChildren") as? [AXUIElement]) ?? []
+    }
+    func labels(_ node: AXUIElement) -> [String] {
+        ["AXTitle","AXDescription","AXValue"].compactMap {
+            (attribute(node, $0) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
+    }
+    func press(_ label: String, _ point: CGPoint) -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        var hit: AXUIElement?
+        let status = AXUIElementCopyElementAtPosition(host, Float(point.x), Float(point.y), &hit)
+        print("[native actions] App hit test: \(status.rawValue), active=\(app.isActive)")
+        pause(0.25)
+        let windows = (attribute(host,"AXWindows") as? [AXUIElement]) ?? []
+        var search = windows.isEmpty ? children(host) : windows
+        var roles: [String:Int] = [:]
+        var next = 0
+        while next < search.count && next < 220 {
+            let node = search[next]
+            next += 1
+            guard let role = attribute(node, "AXRole") as? String else { continue }
+            roles[role,default:0] += 1
+            let nested = children(node)
+            if ["AXButton","AXCheckBox","AXSwitch","AXToggle","AXRadioButton"].contains(role) {
+                let names = labels(node) + nested.flatMap { labels($0) }
+                if names.contains(label) {
+                    guard !app.isTerminated, ownWindow(windowID,380)?.contains(point) == true else { return false }
+                    let result = AXUIElementPerformAction(node, "AXPress" as CFString)
+                    print("[native actions] Named control \(label) \(role) press: \(result.rawValue)")
+                    return result == .success
+                }
+            }
+            search.append(contentsOf: nested.prefix(220))
+        }
+        print("[native actions] No \(label) button. Window controls by role: \(roles)")
         return false
     }
-    func click(_ x: CGFloat, _ y: CGFloat) -> Bool {
+    var number = 1
+    func click(_ x: CGFloat, _ y: CGFloat, _ label: String) -> Bool {
         guard let rect = ownWindow(windowID, 380), (560...610).contains(Int(rect.height)) else { return false }
         let point = CGPoint(x: rect.minX + x, y: rect.maxY - 560 + y)
-        guard rect.contains(point), frontmost(point) else {
-            print("[native actions] App not in front at \(x),\(y)")
-            return false
+        guard rect.contains(point) else { return false }
+        if press(label, point) { return true }
+        // Use AppKit window-relative event coordinates when the web process
+        // hasn't published its accessibility elements. The PID alone cannot
+        // tell AppKit which of the timer and companion windows should receive it.
+        guard !app.isTerminated, app.isActive, CGPreflightPostEventAccess(),
+              ownWindow(windowID,380) == rect else { return false }
+        for type in [NSEvent.EventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+            let move = type == .mouseMoved
+            let at = NSPoint(x: x, y: 560 - y)
+            guard let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowID,
+                context: nil, eventNumber: number, clickCount: move ? 0 : 1,
+                pressure: type == .leftMouseDown ? 1 : 0),
+                  let cg = e.cgEvent, !app.isTerminated else { return false }
+            cg.location = point
+            cg.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(windowID))
+            cg.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(windowID))
+            cg.postToPid(pid)
+            number += 1
+            pause(0.12)
         }
-        guard let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left),
-              let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
-              let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)
-        else { return false }
-        move.post(tap: .cghidEventTap)
-        pause(0.22)
-        guard frontmost(point), ownWindow(windowID, 380) == rect else { return false }
-        for event in [down, up] { event.setIntegerValueField(.mouseEventClickState, value: 1) }
-        down.post(tap: .cghidEventTap)
-        pause(0.09)
-        up.post(tap: .cghidEventTap)
-        pause(0.12)
-        print("[native actions] Button at \(x),\(y) in app \(pid)")
+        print("[native actions] Sent \(label) to own window \(windowID)")
         return true
     }
     func capture(_ id: Int, _ width: Int, _ name: String) -> Bool {
@@ -221,7 +258,7 @@ func sampleActions(_ app: NSRunningApplication, _ windowID: Int) {
         return nil
     }
     // The untouched profile starts with a 380 by 560 timer, follow off.
-    guard click(122, 530) else { return }
+    guard click(122, 530, "鼠标跟随") else { return }
     pause(3)
     _ = capture(windowID, 380, "follow")
     let wins = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String:Any]] ?? []
@@ -229,18 +266,18 @@ func sampleActions(_ app: NSRunningApplication, _ windowID: Int) {
         guard let id = w[kCGWindowNumber as String] as? Int,
               ownWindow(id, 104)?.height == 104 else { continue }
         _ = capture(id, 104, "cursor")
-        _ = click(122, 530)
+        _ = click(122, 530, "鼠标跟随")
         pause(0.5)
         break
     }
-    guard click(281, 32) else { return }
+    guard click(281, 32, "动作") else { return }
     pause(1.8)
     guard capture(windowID, 380, "gallery"), var previous = stage("gallery", selected: 0) else {
         print("[native actions] No selected sitting pose")
         return
     }
     for (name, y, index) in [("both",449,5),("sleep",502,9)] {
-        guard click(146, CGFloat(y)) else { return }
+        guard click(146, CGFloat(y), name == "both" ? "举双爪" : "打盹") else { return }
         pause(1.2)
         guard capture(windowID, 380, name), let pose = stage(name, selected: index) else {
             print("[native actions] Missing selection: \(name)")
