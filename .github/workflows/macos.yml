@@ -115,6 +115,7 @@ jobs:
           path: |
             timer.png
             timer-later.png
+            native-*.png
           overwrite: true
           retention-days: 7
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -135,12 +136,18 @@ jobs:
           # the local page is ready before WebKit issues its first request.
           curl --noproxy '*' --fail --retry 15 --retry-connrefused --retry-delay 1 -sS http://127.0.0.1:59684/ | cmp - dist/index.html
           swift -swift-version 5 tools/check-macos-webview.swift
-          if [[ "${{ steps.timer.outcome }}" == "failure" ]]; then
+          if [[ "${{ steps.timer.outcome }}" == "failure" || "${{ steps.source.outputs.digest }}" != "" ]]; then
             # Compare an AppKit-only window with plain and transparent
-            # WKWebViews on the same host and from the same build.
+            # WKWebViews on failure. For pinned archives also test the
+            # matching production UI in an isolated system web view.
             mkdir -p presentation
             swiftc -swift-version 5 -parse-as-library tools/check-macos-presentation.swift -o "$RUNNER_TEMP/presentation"
-            caffeinate -diu -t 120 "$RUNNER_TEMP/presentation"
+            if [[ "${{ steps.timer.outcome }}" == "failure" ]]; then
+              caffeinate -diu -t 120 "$RUNNER_TEMP/presentation"
+            fi
+            if [[ "${{ steps.source.outputs.digest }}" != "" ]]; then
+              caffeinate -diu -t 120 "$RUNNER_TEMP/presentation" --actions
+            fi
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && hashFiles('webview.png') != ''

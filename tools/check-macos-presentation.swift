@@ -98,6 +98,35 @@ func testDisplay(_ window: NSWindow, _ root: NSView, _ web: WKWebView) async thr
     capture(window, "detached-webview")
 }
 
+// Exercise the delivered web assets in an isolated WKWebView. This does not
+// change motion preferences or require control of other apps on the Mac.
+@MainActor
+func checkActions(_ web: WKWebView) async throws {
+    let test = try String(contentsOfFile: "tools/check-macos-actions.js", encoding: .utf8)
+    let mode = try await web.evaluateJavaScript(test)
+    print("[actions] \(mode ?? "no mode")")
+    try await Task.sleep(nanoseconds: 1_100_000_000)
+    for i in 0..<12 {
+        let target = try await web.evaluateJavaScript("window.sukiCheck.select(\(i))")
+        try await Task.sleep(nanoseconds: 650_000_000)
+        let current = try await web.evaluateJavaScript("window.sukiCheck.verify(\(i))")
+        guard let name = current as? String, let expected = target as? String, name == expected else {
+            throw NSError(domain: "Unexpected action", code: i)
+        }
+        print("[actions] \(i) \(name) OK")
+        try await snapshot(web, "gesture-\(i)")
+        if i == 2 {
+            try await Task.sleep(nanoseconds: 290_000_000)
+            let motion = try await web.evaluateJavaScript("window.sukiCheck.verifyRun()")
+            print("[actions] run \(motion ?? "no sample")")
+            try await snapshot(web, "run-later")
+        }
+    }
+    let count = try await web.evaluateJavaScript("window.sukiCheck.count()")
+    guard (count as? Int) == 12 else { throw NSError(domain: "Missing poses", code: 1) }
+    print("PASS: 12 distinct rendered 3D poses in the system WKWebView")
+}
+
 @MainActor
 func trial(_ name: String) async throws {
     let native = name == "appkit" || name == "native-end"
@@ -156,6 +185,10 @@ func trial(_ name: String) async throws {
         window.center()
     }
     try await Task.sleep(nanoseconds: 1_600_000_000)
+    if name == "actions" {
+        try await checkActions(web)
+        return
+    }
     capture(window, name)
     try await snapshot(web, name)
     let status = try await web.evaluateJavaScript("""
@@ -185,6 +218,15 @@ struct PresentationCheck {
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         Task { @MainActor in
+            if CommandLine.arguments.contains("--actions") {
+                do { try await trial("actions") }
+                catch {
+                    print("[actions] \(error) \((error as NSError).userInfo)")
+                    exit(1)
+                }
+                app.terminate(nil)
+                return
+            }
             print("[presentation] Metal device available: \(MTLCreateSystemDefaultDevice() != nil)")
             for name in ["appkit", "clear", "readback", "native-end"] {
                 do { try await trial(name) }

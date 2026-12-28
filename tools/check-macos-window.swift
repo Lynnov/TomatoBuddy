@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 import ScreenCaptureKit
@@ -93,6 +94,59 @@ func isolatedCapture(_ id: CGWindowID, _ pid: pid_t, composite: Bool) -> Bool {
         print("Checking ScreenCaptureKit timer image, composite=\(composite)")
         return hasRenderedCat()
     } catch { return false }
+}
+
+// Optional integration check for an isolated CI host with existing access.
+// No permission prompts or preference changes. Only our newly launched
+// application's accessibility tree and its original window are eligible.
+func sampleActions(_ app: NSRunningApplication, _ windowID: Int) {
+    let env = ProcessInfo.processInfo.environment
+    guard env["GITHUB_ACTIONS"] == "true", env["DIGEST"]?.count == 64,
+          app.bundleIdentifier == "com.tomatobuddy.desktop" else { return }
+    print("[native actions] reduce motion: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)")
+    guard AXIsProcessTrusted() else {
+        print("[native actions] No existing Accessibility access. Skipping button test.")
+        return
+    }
+    let pid = app.processIdentifier
+    let root = AXUIElementCreateApplication(pid)
+    func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(element, key as CFString, &value)
+        return status == .success ? value : nil
+    }
+    func press(_ label: String) -> Bool {
+        var queue = [root], next = 0
+        while next < queue.count && next < 180 {
+            let element = queue[next]
+            next += 1
+            if (attribute(element, "AXRole") as? String) == "AXButton" {
+                let names = ["AXTitle", "AXDescription"].compactMap { attribute(element,$0) as? String }
+                if names.contains(label) {
+                    var owner: pid_t = 0
+                    guard !app.isTerminated, AXUIElementGetPid(element, &owner) == .success, owner == pid else { return false }
+                    return AXUIElementPerformAction(element, "AXPress" as CFString) == .success
+                }
+            }
+            if let children = attribute(element, "AXChildren") as? [AXUIElement] {
+                queue.append(contentsOf: children.prefix(180))
+            }
+        }
+        return false
+    }
+    for (label, name) in [("动作","gallery"),("举双爪","both"),("打盹","sleep")] {
+        guard press(label) else { print("[native actions] Unavailable: \(name)"); return }
+        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+        guard !app.isTerminated,
+              let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(windowID)) as? [[String:Any]],
+              windows.contains(where: { ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) }) else { return }
+        let tool = Process()
+        tool.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        tool.arguments = ["-x","-o","-l",String(windowID),"native-\(name).png"]
+        do { try tool.run(); tool.waitUntilExit() } catch { return }
+        if tool.terminationStatus != 0 { return }
+        print("[native actions] Captured \(name)")
+    }
 }
 
 let path = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true).standardizedFileURL
@@ -197,6 +251,7 @@ while Date() < deadline {
                     fail("The rendered cat did not persist")
                 }
                 print("PASS: the next sample still contains the rendered cat")
+                sampleActions(app, windowID)
             }
         } else {
             print("No capture permission or outside CI. Checking window stability only.")
