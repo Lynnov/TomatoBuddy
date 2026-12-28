@@ -31,12 +31,14 @@ final class Diagnostics: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     }
 }
 
+let mode = CommandLine.arguments[1]
 let script = #"""
 (() => {
   const log = (...args) => webkit.messageHandlers.probe.postMessage(args.map(v => {
     if(typeof v !== "object") return String(v)
     try { return JSON.stringify(v) } catch { return String(v) }
   }).join(" "))
+  const mode = "\#(mode)"
   const start = performance.now()
   log("Document started")
   const stamp = () => Math.round(performance.now() - start)
@@ -69,6 +71,9 @@ let script = #"""
   }
   log("WebGL2 interface",typeof WebGL2RenderingContext)
   HTMLCanvasElement.prototype.getContext = function(kind,...options) {
+    log("begin context",kind,stamp(),mode)
+    if(kind==='webgl2' && mode==='cpu') return null
+    if(kind==='webgl2' && mode==='preserve') options=[{...options[0],preserveDrawingBuffer:true}]
     const gl = get.call(this,kind,...options)
     if (kind!=="webgl2" || (gl && gl === active)) return gl
     log("getContext",stamp(),!!gl)
@@ -77,6 +82,16 @@ let script = #"""
     const extension = gl.getExtension("WEBGL_debug_renderer_info")
     log("renderer",extension ? gl.getParameter(extension.UNMASKED_RENDERER_WEBGL) : "unknown",
       gl.getContextAttributes(),"samples",gl.getParameter(gl.MAX_SAMPLES))
+    for (const key of ["shaderSource","compileShader","linkProgram","drawArrays","readPixels"]) {
+      const f=gl[key]
+      let called=false
+      gl[key]=function(...args) {
+        if(called)return f.apply(this,args)
+        called=true;log("start",key,stamp())
+        const value=f.apply(this,args)
+        log("end",key,stamp());return value
+      }
+    }
     const link = gl.linkProgram
     gl.linkProgram = function(program) {
       link.call(this,program)
@@ -154,6 +169,16 @@ for attempt in 1...2 {
     // always fails rather than dropping the first paint check.
     if probe.loaded || probe.ready || probe.painted { break }
     web.stopLoading()
+}
+let paintTime = Date().addingTimeInterval(2)
+while Date() < paintTime { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" && CGPreflightScreenCaptureAccess() {
+    let screenshot = Process()
+    screenshot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    screenshot.arguments = ["-x", "-o", "-l", String(window.windowNumber), "view-\(mode).png"]
+    try screenshot.run()
+    screenshot.waitUntilExit()
+    print("Captured \(mode): \(screenshot.terminationStatus)")
 }
 if !probe.ready { print("Timer page did not start"); exit(1) }
 if !probe.painted { print("No visible WebGL or CPU frame was produced"); exit(1) }
