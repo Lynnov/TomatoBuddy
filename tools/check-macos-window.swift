@@ -12,8 +12,8 @@ func fail(_ message: String) -> Never {
 
 // Sample the model area of the runner's fresh timer window. A completely
 // empty stage and the old low-colour pixel sprite both pass a launch-only test.
-func hasRenderedCat() -> Bool {
-    guard let data = try? Data(contentsOf: URL(fileURLWithPath: "timer.png")),
+func hasRenderedCat(_ filename: String = "timer.png") -> Bool {
+    guard let data = try? Data(contentsOf: URL(fileURLWithPath: filename)),
           let image = NSBitmapImageRep(data: data) else { return false }
     let w = image.pixelsWide, h = image.pixelsHigh
     let step = max(1, w / 170)
@@ -156,7 +156,8 @@ while Date() < deadline {
                 try screenshot.run()
                 screenshot.waitUntilExit()
             } catch { fail("Could not capture the runner's timer window") }
-            var rendered = screenshot.terminationStatus == 0 && hasRenderedCat()
+            let firstFrame = screenshot.terminationStatus == 0 && hasRenderedCat()
+            var rendered = firstFrame
             if !rendered && !checkedIsolated {
                 checkedIsolated = true
                 if #available(macOS 14.0, *) {
@@ -174,6 +175,29 @@ while Date() < deadline {
                 continue
             }
             print("PASS: found the dark and ginger coat in the application window")
+            // Resample the same window after another second. Preserve both
+            // images for visual comparison, including on reduced-motion hosts.
+            if firstFrame {
+                RunLoop.current.run(until: Date().addingTimeInterval(1.1))
+                guard !app.isTerminated,
+                      let active = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(windowID)) as? [[String: Any]],
+                      active.contains(where: {
+                          ($0[kCGWindowOwnerPID as String] as? Int) == Int(app.processIdentifier)
+                           && ($0[kCGWindowNumber as String] as? Int) == windowID
+                      }) else { fail("Application window disappeared after first paint") }
+                let later = Process()
+                later.executableURL = screenshot.executableURL
+                later.arguments = ["-x", "-o", "-l", String(windowID), "timer-later.png"]
+                do {
+                    try later.run()
+                    later.waitUntilExit()
+                } catch { fail("Second capture failed") }
+                guard later.terminationStatus == 0 && hasRenderedCat("timer-later.png") else {
+                    _ = app.terminate()
+                    fail("The rendered cat did not persist")
+                }
+                print("PASS: the next sample still contains the rendered cat")
+            }
         } else {
             print("No capture permission or outside CI. Checking window stability only.")
         }

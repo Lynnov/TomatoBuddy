@@ -1,5 +1,7 @@
 #[cfg(any(windows, target_os = "macos"))]
 mod cursor;
+#[cfg(target_os = "macos")]
+mod mac_surface;
 #[cfg(any(windows, target_os = "macos", test))]
 mod placement;
 
@@ -31,6 +33,7 @@ pub fn run() {
     let builder = if prefers_software_3d() {
         builder
             .append_invoke_initialization_script("\n;window.__TOMATO_BUDDY_SOFTWARE_3D__ = true;\n")
+            .on_page_load(mac_surface::page_loaded)
     } else {
         builder
     };

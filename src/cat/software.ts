@@ -107,7 +107,10 @@ function prepare(mesh: Mesh, cat: Cat) {
 }
 
 export function createSoftwareView(canvas: HTMLCanvasElement, small: boolean) {
-  const context = canvas.getContext('2d',{alpha:true});
+  // Keep the CPU rasterizer's output in a readable backing store. With the
+  // default accelerated canvas, virtual macOS 27 accepts putImageData but
+  // loses the pixels when WebKit composites or snapshots the page.
+  const context = canvas.getContext('2d', { alpha: true, willReadFrequently: true });
   if (!context) throw new Error('No drawing surface');
   const cat = createCat(small,false);
   const stage = createStage(cat);

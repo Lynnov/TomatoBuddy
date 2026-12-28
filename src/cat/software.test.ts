@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { actions, type Pose } from './actions';
 import { createSoftwareView } from './software';
 
@@ -13,6 +13,18 @@ function surface() {
   const canvas = { getContext: (kind: string) => kind === '2d' && context } as unknown as HTMLCanvasElement;
   return { canvas, read: () => image };
 }
+
+it.each([false, true])('requests a CPU-backed output surface on first use (cursor %s)', small => {
+  const { canvas } = surface();
+  const get = vi.spyOn(canvas, 'getContext');
+  const view = createSoftwareView(canvas, small);
+  try {
+    expect(get).toHaveBeenNthCalledWith(1, '2d', { alpha: true, willReadFrequently: true });
+  } finally {
+    view.dispose();
+    get.mockRestore();
+  }
+});
 
 it.each([false, true])('renders each gesture into transparent pixels without a GPU (cursor %s)', small => {
   const { canvas, read } = surface();
