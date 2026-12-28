@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 archive="${1:?provide the macOS zip}"
-root="$(mktemp -d)/寿喜 Mac"
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  # Use the runner's per-user Applications folder, matching a Finder install.
+  mkdir -p "$HOME/Applications"
+  root="$(mktemp -d "$HOME/Applications/TomatoBuddy.XXXXXX")/寿喜 Mac"
+else
+  root="$(mktemp -d)/寿喜 Mac"
+fi
 mkdir -p "$root"
 ditto -x -k "$archive" "$root"
 app="$root/TomatoBuddy.app"
@@ -12,6 +18,7 @@ test -x "$binary"
 test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")" = 13.0
 sw_vers
 uname -m
+sysctl hw.model kern.hv_vmm_present || true
 # Xcode 27 rejects two values after -verify_arch. Check both complete names
 # from its -archs output, then inspect the actual slice headers and imports.
 archs="$(lipo -archs "$binary")"

@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import ScreenCaptureKit
 
 // Exercise the same Launch Services path as opening the unzipped app in Finder.
 // No synthetic clicks or Accessibility permissions are needed to see our window.
@@ -17,27 +18,71 @@ func hasRenderedCat() -> Bool {
     let w = image.pixelsWide, h = image.pixelsHigh
     let step = max(1, w / 170)
     for flip in [false, true] {
-        var dark = 0, golden = 0, samples = 0
+        var dark = 0, golden = 0, samples = 0, opaque = 0
         var colours = Set<Int>()
         for j in stride(from: h*185/1000, to: h*469/1000, by: step) {
             let y = flip ? h-1-j : j
             for x in stride(from: w*325/1000, to: w*675/1000, by: step) {
                 guard let c = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                samples += 1
+                if c.alphaComponent < 0.8 { continue }
+                opaque += 1
                 let r = Int(c.redComponent * 255)
                 let g = Int(c.greenComponent * 255)
                 let b = Int(c.blueComponent * 255)
                 if r < 143 && g < 123 && b < 117 { dark += 1 }
                 if r > 157 && r-g > 36 && g-b > 26 && b < 174 { golden += 1 }
                 colours.insert(r * 65536 + g * 256 + b)
-                samples += 1
             }
         }
-        print("Timer model region: \(samples) samples, \(dark) dark, \(golden) ginger, \(colours.count) colours")
+        print("Timer model region: \(samples) samples, \(opaque) opaque, \(dark) dark, \(golden) ginger, \(colours.count) colours")
         if samples > 500 && dark * 20 > samples && golden * 20 > samples && colours.count * 6 > samples {
             return true
         }
     }
     return false
+}
+
+// Ask the system for only the app window we just opened. On virtual Macs
+// the screencapture utility can return a PNG with just the traffic lights.
+@available(macOS 14.0, *)
+func isolatedCapture(_ id: CGWindowID, _ pid: pid_t) -> Bool {
+    final class Capture {
+        var png: Data?
+        var finished = false
+    }
+    let result = Capture()
+    let task = Task { @MainActor in
+        defer { result.finished = true }
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+            guard let target = content.windows.first(where: {
+                $0.windowID == id && $0.owningApplication?.processID == pid
+            }) else {
+                print("ScreenCaptureKit could not find the timer window")
+                return
+            }
+            let config = SCStreamConfiguration()
+            config.width = Int(target.frame.width)
+            config.height = Int(target.frame.height)
+            config.showsCursor = false
+            config.ignoreShadowsSingleWindow = true
+            let filter = SCContentFilter(desktopIndependentWindow: target)
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            result.png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        } catch { print("ScreenCaptureKit failed: \(error.localizedDescription)") }
+    }
+    let limit = Date().addingTimeInterval(5)
+    while !result.finished && Date() < limit {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    task.cancel()
+    guard let png = result.png else { return false }
+    do {
+        try png.write(to: URL(fileURLWithPath: "timer.png"), options: .atomic)
+        print("Checking ScreenCaptureKit timer image")
+        return hasRenderedCat()
+    } catch { return false }
 }
 
 let path = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true).standardizedFileURL
@@ -46,6 +91,7 @@ guard let identifier = Bundle(url: path)?.bundleIdentifier else {
 }
 let options = NSWorkspace.OpenConfiguration()
 options.createsNewApplicationInstance = true
+options.activates = true
 var application: NSRunningApplication?
 NSWorkspace.shared.openApplication(at: path, configuration: options) { app, error in
     if let error = error {
@@ -58,6 +104,7 @@ let deadline = Date().addingTimeInterval(45)
 var firstVisible: Date?
 var nextCapture = Date()
 var windowID = 0
+var checkedIsolated = false
 while Date() < deadline {
     RunLoop.current.run(until: Date().addingTimeInterval(0.25))
     guard let app = application else { continue }
@@ -76,15 +123,22 @@ while Date() < deadline {
         else { return false }
         return pid == Int(app.processIdentifier) && width.intValue >= 300 && height.intValue >= 360
     }) else { firstVisible = nil; continue }
-    if firstVisible == nil {
+    let currentID = window[kCGWindowNumber as String] as? Int ?? 0
+    if firstVisible == nil || currentID != windowID {
         firstVisible = Date()
-        windowID = window[kCGWindowNumber as String] as? Int ?? 0
+        windowID = currentID
+        checkedIsolated = false
+        if !app.isActive { _ = app.activate(options: [.activateAllWindows]) }
         print("Visible timer window for pid \(app.processIdentifier), id \(windowID)")
     }
     if let start = firstVisible, Date().timeIntervalSince(start) >= 8 {
         if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true",
            windowID > 0 && CGPreflightScreenCaptureAccess() {
             if Date() < nextCapture { continue }
+            let bounds = window[kCGWindowBounds as String] as? [String: Any] ?? [:]
+            let alpha = (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? -1
+            let layer = (window[kCGWindowLayer as String] as? NSNumber)?.intValue ?? -1
+            print("Timer id \(windowID), active=\(app.isActive), hidden=\(app.isHidden), asleep=\(CGDisplayIsAsleep(CGMainDisplayID())), layer=\(layer), alpha=\(alpha), \(bounds)")
             let screenshot = Process()
             screenshot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
             screenshot.arguments = ["-x", "-o", "-l", String(windowID), "timer.png"]
@@ -92,7 +146,15 @@ while Date() < deadline {
                 try screenshot.run()
                 screenshot.waitUntilExit()
             } catch { fail("Could not capture the runner's timer window") }
-            if screenshot.terminationStatus != 0 || !hasRenderedCat() {
+            var rendered = screenshot.terminationStatus == 0 && hasRenderedCat()
+            if !rendered && !checkedIsolated {
+                checkedIsolated = true
+                if #available(macOS 14.0, *) {
+                    rendered = isolatedCapture(CGWindowID(windowID), app.processIdentifier)
+                }
+                if !app.isActive { _ = app.activate(options: [.activateAllWindows]) }
+            }
+            if !rendered {
                 if Date().timeIntervalSince(start) > 30 {
                     _ = app.terminate()
                     fail("The timer appeared, but the model area did not contain a rendered cat")

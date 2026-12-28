@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   bundle:
+    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Recheck macOS archive ') }}
     # Build once. Every launch job below extracts the very same signed ZIP.
     # If the hosted Apple silicon pool cannot assign a machine, retry once
     # in the Intel pool. Both produce the two architectures in one archive.
@@ -58,6 +59,10 @@ jobs:
           retention-days: 3
   launch:
     needs: bundle
+    if: ${{ !cancelled() && (needs.bundle.result == 'success' || needs.bundle.result == 'skipped') }}
+    permissions:
+      actions: read
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -68,11 +73,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A verification-only commit can pin an existing signed bundle and its
+      # companion web assets. Normal builds use the current run as before.
+      - name: Identify the build to verify
+        id: source
+        env:
+          RESULT: ${{ needs.bundle.result }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          if [[ "$RESULT" == skipped ]]; then
+            pattern='^Recheck macOS archive ([0-9]+) ([0-9a-f]{64})$'
+            [[ "$MESSAGE" =~ $pattern ]] || exit 1
+            echo "run=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+            echo "digest=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: TomatoBuddy-macOS-Universal
+          run-id: ${{ steps.source.outputs.run }}
+          github-token: ${{ github.token }}
       - name: Open the unzipped app and check its timer window
-        run: bash tools/verify-macos.sh TomatoBuddy-macOS-Universal.zip
+        env:
+          DIGEST: ${{ steps.source.outputs.digest }}
+        run: |
+          if [[ -n "$DIGEST" ]]; then
+            echo "$DIGEST  TomatoBuddy-macOS-Universal.zip" | shasum -a 256 --check -
+          fi
+          caffeinate -diu -t 160 bash tools/verify-macos.sh TomatoBuddy-macOS-Universal.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && hashFiles('timer.png') != ''
         with:
@@ -84,6 +113,8 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: webview-assets
+          run-id: ${{ steps.source.outputs.run }}
+          github-token: ${{ github.token }}
           path: dist
       - name: Verify the first frame separately in system WebKit
         if: ${{ !cancelled() }}
@@ -96,3 +127,10 @@ jobs:
           # the local page is ready before WebKit issues its first request.
           curl --noproxy '*' --fail --retry 15 --retry-connrefused --retry-delay 1 -sS http://127.0.0.1:59684/ | cmp - dist/index.html
           swift -swift-version 5 tools/check-macos-webview.swift
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && hashFiles('webview.png') != ''
+        with:
+          name: webview-${{ matrix.os }}
+          path: webview.png
+          overwrite: true
+          retention-days: 7

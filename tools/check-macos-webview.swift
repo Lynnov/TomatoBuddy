@@ -158,5 +158,29 @@ for attempt in 1...2 {
 }
 if !probe.ready { print("Timer page did not start"); exit(1) }
 if !probe.painted { print("No visible WebGL or CPU frame was produced"); exit(1) }
-print("PASS: production assets produced a visible frame in WKWebView")
+// Ask WebKit itself for this page. The separate application launch check
+// verifies the user-facing view via WindowServer, even when this succeeds.
+print("[WK] active=\(application.isActive), visible=\(window.occlusionState.contains(.visible))")
+if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" {
+    let config = WKSnapshotConfiguration()
+    config.afterScreenUpdates = false
+    var finished = false
+    web.takeSnapshot(with: config) { image, error in
+        defer { finished = true }
+        guard let tiff = image?.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]) else {
+            print("[WK] No WebKit snapshot: \(error?.localizedDescription ?? "no data")")
+            return
+        }
+        do {
+            try png.write(to: URL(fileURLWithPath: "webview.png"), options: .atomic)
+            print("[WK] Saved WebKit snapshot \(bitmap.pixelsWide)x\(bitmap.pixelsHigh)")
+        } catch { print("[WK] Could not save the WebKit snapshot") }
+    }
+    let limit = Date().addingTimeInterval(6)
+    while !finished && Date() < limit {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+}
+print("PASS: production assets produced a first frame in WKWebView")
 exit(0)
