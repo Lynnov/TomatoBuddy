@@ -26,15 +26,20 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - name: Prepare the Apple toolchain and run the web tests
+      - name: Prepare the Apple SDK and Rust targets
+        timeout-minutes: 6
         run: |
           xcodebuild -version
           xcrun --sdk macosx --show-sdk-version
           rustup default stable
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
           rustc --version
-          npm ci
-          npm test
+      - name: Install the locked web dependencies
+        timeout-minutes: 7
+        run: npm ci --fetch-timeout=60000 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=20000
+      - name: Run the web tests
+        timeout-minutes: 6
+        run: npm test
       - name: Bundle using the macOS SDK
         run: npm run tauri -- build --target universal-apple-darwin --bundles app --ci -- --locked
       - name: Ad hoc sign and archive with macOS tools
