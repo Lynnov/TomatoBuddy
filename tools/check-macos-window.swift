@@ -1,5 +1,4 @@
 import AppKit
-import ApplicationServices
 import CoreGraphics
 import Foundation
 import ScreenCaptureKit
@@ -96,56 +95,84 @@ func isolatedCapture(_ id: CGWindowID, _ pid: pid_t, composite: Bool) -> Bool {
     } catch { return false }
 }
 
-// Optional integration check for an isolated CI host with existing access.
-// No permission prompts or preference changes. Only our newly launched
-// application's accessibility tree and its original window are eligible.
+// Optional interaction check only on a hosted runner rechecking the exact
+// signed archive. Send local button events to its PID, never the global tap.
+// The application being shipped doesn't link this test or request access.
 func sampleActions(_ app: NSRunningApplication, _ windowID: Int) {
     let env = ProcessInfo.processInfo.environment
-    guard env["GITHUB_ACTIONS"] == "true", env["DIGEST"]?.count == 64,
-          app.bundleIdentifier == "com.tomatobuddy.desktop" else { return }
+    guard env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-hosted",
+          env["DIGEST"]?.count == 64, app.bundleIdentifier == "com.tomatobuddy.desktop" else { return }
     print("[native actions] reduce motion: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)")
-    guard AXIsProcessTrusted() else {
-        print("[native actions] No existing Accessibility access. Skipping button test.")
+    guard CGPreflightPostEventAccess() else {
+        print("[native actions] Skipping without existing event access")
         return
     }
     let pid = app.processIdentifier
-    let root = AXUIElementCreateApplication(pid)
-    func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
-        var value: CFTypeRef?
-        let status = AXUIElementCopyAttributeValue(element, key as CFString, &value)
-        return status == .success ? value : nil
-    }
-    func press(_ label: String) -> Bool {
-        var queue = [root], next = 0
-        while next < queue.count && next < 180 {
-            let element = queue[next]
-            next += 1
-            if (attribute(element, "AXRole") as? String) == "AXButton" {
-                let names = ["AXTitle", "AXDescription"].compactMap { attribute(element,$0) as? String }
-                if names.contains(label) {
-                    var owner: pid_t = 0
-                    guard !app.isTerminated, AXUIElementGetPid(element, &owner) == .success, owner == pid else { return false }
-                    return AXUIElementPerformAction(element, "AXPress" as CFString) == .success
-                }
-            }
-            if let children = attribute(element, "AXChildren") as? [AXUIElement] {
-                queue.append(contentsOf: children.prefix(180))
-            }
-        }
-        return false
-    }
-    for (label, name) in [("动作","gallery"),("举双爪","both"),("打盹","sleep")] {
-        guard press(label) else { print("[native actions] Unavailable: \(name)"); return }
-        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+    func ownWindow(_ id: Int, _ width: Int) -> CGRect? {
         guard !app.isTerminated,
-              let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(windowID)) as? [[String:Any]],
-              windows.contains(where: { ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) }) else { return }
+              let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(id)) as? [[String: Any]],
+              let win = windows.first(where: {
+                  ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid)
+                    && ($0[kCGWindowNumber as String] as? Int) == id
+              }), let b = win[kCGWindowBounds as String] as? [String: NSNumber],
+              b["Width"]?.intValue == width, let h = b["Height"], let x = b["X"], let y = b["Y"]
+        else { return nil }
+        return CGRect(x: x.doubleValue, y: y.doubleValue, width: CGFloat(width), height: h.doubleValue)
+    }
+    func pause(_ duration: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(duration))
+    }
+    func click(_ x: CGFloat, _ y: CGFloat) -> Bool {
+        guard app.isActive, let rect = ownWindow(windowID, 380), (560...610).contains(Int(rect.height)) else { return false }
+        let point = CGPoint(x: rect.minX + x, y: rect.maxY - 560 + y)
+        guard rect.contains(point) else { return false }
+        for kind in [CGEventType.leftMouseDown, .leftMouseUp] {
+            guard !app.isTerminated, let event = CGEvent(mouseEventSource: nil, mouseType: kind,
+                mouseCursorPosition: point, mouseButton: .left) else { return false }
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(windowID))
+            event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(windowID))
+            event.postToPid(pid)
+            pause(0.08)
+        }
+        return true
+    }
+    func capture(_ id: Int, _ width: Int, _ name: String) -> Bool {
+        guard ownWindow(id, width) != nil else { return false }
         let tool = Process()
         tool.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        tool.arguments = ["-x","-o","-l",String(windowID),"native-\(name).png"]
-        do { try tool.run(); tool.waitUntilExit() } catch { return }
-        if tool.terminationStatus != 0 { return }
-        print("[native actions] Captured \(name)")
+        tool.arguments = ["-x", "-o", "-l", String(id), "native-\(name).png"]
+        do { try tool.run(); tool.waitUntilExit() } catch { return false }
+        print("[native actions] \(name) capture status \(tool.terminationStatus)")
+        return tool.terminationStatus == 0
+    }
+    // The untouched profile starts with a 380 by 560 timer, follow off.
+    guard click(122, 530) else { return }
+    pause(3)
+    _ = capture(windowID, 380, "follow")
+    let wins = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String:Any]] ?? []
+    for w in wins where (w[kCGWindowOwnerPID as String] as? Int) == Int(pid) {
+        guard let id = w[kCGWindowNumber as String] as? Int,
+              ownWindow(id, 104)?.height == 104 else { continue }
+        _ = capture(id, 104, "cursor")
+        _ = click(122, 530)
+        pause(0.5)
+        break
+    }
+    guard click(281, 32) else { return }
+    pause(1.8)
+    guard capture(windowID, 380, "gallery"),
+          let data = try? Data(contentsOf: URL(fileURLWithPath: "native-gallery.png")),
+          let shot = NSBitmapImageRep(data: data) else { return }
+    // Only continue after the red timer button has disappeared.
+    let sampleX = 63 * shot.pixelsWide / 380
+    let sampleY = shot.pixelsHigh - 100 * shot.pixelsWide / 380
+    guard let button = shot.colorAt(x: sampleX, y: sampleY)?.usingColorSpace(.sRGB),
+          button.greenComponent > 0.67 else { print("[native actions] Timer still present"); return }
+    for (name, y) in [("both",449),("sleep",502)] {
+        guard click(146, CGFloat(y)) else { return }
+        pause(1.2)
+        guard capture(windowID, 380, name) else { return }
     }
 }
 
