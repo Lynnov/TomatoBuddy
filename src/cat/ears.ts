@@ -25,10 +25,12 @@ export function foldedEars(head: Group, material: ShaderMaterial, small: boolean
   const geo = surface(small ? 24 : 56, small ? 27 : 55, (s, t) => {
     const u = s * (folds[0].length - 1), v = t * (folds.length - 1);
     const [x, y, z] = spline(folds.map(row => spline(row, u)), v);
-    const lining = ramp(5.53,6.83,v) * (1-ramp(9.76,10.8,v)) * ramp(.88,1.64,u) * (1-ramp(5.1,5.63,u));
+    const lining = ramp(5.51,6.06,v) * (1-ramp(9.93,11,v)) * ramp(.78,1.51,u) * (1-ramp(5.14,5.61,u));
     const blush = ramp(4.09,5.13,u) * ramp(8.06,9.88,v);
-    const pink = mixColor([.545,.333,.261], [.742,.427,.362], blush);
-    const dark = 1 - .17*ramp(4,7,v) - .32*ramp(0,2,2-u) + .109*ramp(0,3,v) - .248*ramp(4.7,6,u)*ramp(4.1,7,v);
+    const pocket = .425+.56*ramp(7.67,10.62,v)+.384*(1-ramp(6.21,7.78,v));
+    const pink = mixColor([.627,.408,.339], [.679,.41,.314], blush).map(c => c*pocket);
+    const dark = .965 - .24*ramp(4.82,6,v) - .50*ramp(0,2.46,2.46-u) +
+      .113*ramp(.5,2.9,v) - .264*ramp(4.6,6,u)*ramp(3.38,7,v) - .18*ramp(5.7,7.6,u);
     const tint = mixColor(sable.map(c => c * dark), pink, lining);
     return { point: local(x,y,z).sub(hinge), tint };
   });

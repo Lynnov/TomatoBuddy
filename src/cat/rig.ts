@@ -1,5 +1,5 @@
 import {
-  Group, Material, Mesh, MeshStandardMaterial, SphereGeometry, Vector3,
+  Group, InstancedMesh, Material, Mesh, MeshStandardMaterial, SphereGeometry, Vector3,
 } from 'three';
 import type { Pose } from './actions';
 import { createSculpt } from './sculpt';
@@ -9,10 +9,10 @@ import { createTail } from './tail';
 
 const { sin, cos, max, abs, PI } = Math;
 
-export function createCat(small = false) {
+export function createCat(small = false, individualHairs = !small) {
   const root = new Group();
   const sphere = new SphereGeometry(1, small ? 14 : 28, small ? 10 : 20);
-  const coat = createCoat();
+  const coat = createCoat(small,individualHairs);
   const materials = new Map<number, MeshStandardMaterial>();
   function surface(color: number) {
     if (!materials.has(color)) {
@@ -34,7 +34,7 @@ export function createCat(small = false) {
     parent.add(mesh);
     return mesh;
   }
-  const { head, expression } = createHead(coat,small);
+  const { head, expression } = createHead(coat,small || !individualHairs);
   root.add(head);
   const skin = createSculpt(small ? .084 : .047);
   const body = new Mesh(skin.geometry, coat.torso);
@@ -65,13 +65,13 @@ export function createCat(small = false) {
     ball(fish, 0xdf6031, -0.31, 0.065 * sign, 0, 0.129, 0.065, 0.048).rotation.z = -0.55 * sign;
   }
   ball(fish, 0x2c2025, 0.218, 0.025, 0.065, 0.028, 0.028, 0.015);
-  const tail = createTail(root,coat.body,small);
+  const tail = createTail(root,coat.tail,small);
   const [left, right] = sides.map(({limbs}) => limbs[0]);
   coat.bindJoints({
     chin:head.position,spine:belly,hip:haunch,tailEnd:tail.tip.position,
     shoulderL:left.shoulder,shoulderR:right.shoulder,footL:left.paw.position,footR:right.paw.position,
   });
-  if (!small) coat.addFuzz(root);
+  const updateHair = coat.addFuzz(root);
   const target = new Vector3();
   function animate(pose: Pose, t: number, lookX: number, lookY: number, blend: number) {
     const run = pose === 'run', moving = run || pose === 'walk';
@@ -98,17 +98,17 @@ export function createCat(small = false) {
       const horizontal = low || moving;
       coat.seated.value = smooth(coat.seated.value,Number(!horizontal));
       chest.lerp(target.set(0,(low ? .58 : moving ? 1.06 : both ? 1.453 : 1.284)+spring, horizontal ? .39 : .075),blend);
-      haunch.lerp(target.set(horizontal ? 0 : .155,(sleep ? .602 : stretch ? 1.29 : moving ? 1.07 : .637)+spring,horizontal ? -.69 : -.565),blend);
+      haunch.lerp(target.set(horizontal ? 0 : .181,(sleep ? .602 : stretch ? 1.29 : moving ? 1.07 : .637)+spring,horizontal ? -.69 : -.506),blend);
       belly.lerpVectors(chest,haunch,.51);
       skin.begin();
       // Blend the anatomical volumes as well as joint positions. Replacing
       // all four radii in one frame causes a pop when cursor motion starts.
       const mix = (walking: number, sitting: number) => walking + (sitting-walking)*coat.seated.value;
-      skin.volume(haunch.x,haunch.y,haunch.z,mix(.667,1.114),mix(.628,.934),mix(.699,.888),.20);
-      skin.volume(belly.x,belly.y,belly.z+mix(0,-.076),mix(.632,.984),mix(.603,1.018),mix(.753,.93),mix(.27,.312));
-      skin.volume(chest.x,chest.y,chest.z,mix(.672,.878),mix(.627,.671),mix(.637,.771),mix(.24,.263));
-      skin.volume(0,chest.y+mix(.295,.345),chest.z+mix(.127,-.232),
-        mix(.566,.765),mix(.589,.609),mix(.479,.793),mix(.183,.246));
+      skin.volume(haunch.x,haunch.y,haunch.z,mix(.667,1.082),mix(.628,.931),mix(.699,.831),.20);
+      skin.volume(belly.x,belly.y,belly.z+mix(0,-.076),mix(.632,.952),mix(.603,1.018),mix(.753,.902),mix(.27,.274));
+      skin.volume(chest.x,chest.y,chest.z,mix(.672,.843),mix(.627,.677),mix(.637,.782),mix(.24,.231));
+      skin.volume(0,chest.y+mix(.295,.355),chest.z+mix(.127,-.182),
+        mix(.566,.772),mix(.589,.629),mix(.479,.83),mix(.183,.212));
     }
     fish.visible = carrying;
     fish.rotation.z = sin(5.5 * t) * 0.13;
@@ -122,34 +122,35 @@ export function createCat(small = false) {
         const stride = moving ? -(run ? 0.505 : 0.37) * cos(beat) : 0;
         const lift = moving ? (run ? 0.38 : 0.24) * max(0, sin(beat)) : 0;
         const swing = 0.5 + 0.5 * sin(8 * t + 0.2);
-        const px = raised ? (reach ? 0.24 : both ? 0.81 : 0.875) : moving || low ? 0.321 : front ? .209 : .519;
+        const px = raised ? (reach ? 0.24 : both ? 0.81 : 0.875) : moving || low ? 0.321 : front ? .222 : .529;
         const py = raised ? (reach ? 1.08 : (both ? 1.448 : 1.274) + 0.258 * swing) : .134 + lift;
         const pz = raised ? (reach ? 1.306 : 0.993 + 0.21 * swing) :
-          front ? (stretch ? 1.833 : sleep ? 1.39 : moving ? .548 : .532) : moving || low ? -.79 : .145;
+          front ? (stretch ? 1.833 : sleep ? 1.39 : moving ? .548 : .64) : moving || low ? -.79 : .197;
         paw.position.lerp(target.set(px * side - (!moving && !low && !raised && front ? .054 : 0), py, pz + stride), blend);
         paw.rotation.x = smooth(paw.rotation.x, raised ? (reach ? -0.75 : -1.67) : lift * 0.7);
         paw.rotation.z = smooth(paw.rotation.z, raised ? -side * (0.28 + 0.25 * sin(8 * t)) : 0);
         const sx = front ? (moving || low ? .36 : .442) : moving || low ? .353 : .608;
         const sy = front ? (low ? 0.61 : 1.081) : stretch ? 1.32 : sleep ? 0.61 : moving ? 1.09 : 0.827;
-        const sz = front ? (low || moving ? .44 : .505) : moving || low ? -.72 : -.294;
+        const sz = front ? (low || moving ? .44 : .614) : moving || low ? -.72 : -.294;
         shoulder.lerp(target.set(sx * side, sy + spring + breath, sz), blend);
         elbow.lerpVectors(shoulder, paw.position, 0.55);
         elbow.z += front ? (raised ? .12 : -.026) : (moving ? .155 : .121);
         elbow.x += side * (front ? -.025 : .064);
-        skin.limb(shoulder, elbow, front ? .322 : .302+.065*coat.seated.value, front ? .226 : .243, .174);
-        skin.limb(elbow, paw.position, front ? .224 : .23, .157, .094);
+        skin.limb(shoulder, elbow, front ? .315 : .302+.065*coat.seated.value, front ? .217 : .243, .174);
+        skin.limb(elbow, paw.position, front ? .217 : .23, front ? .138 : .157, .092);
         const p = paw.position;
         pads.visible = raised;
-        skin.volume(p.x, p.y, p.z, raised ? .233 : .221, raised ? .242 : .155, raised ? .192 : .238, .072);
+        skin.volume(p.x, p.y, p.z, raised ? .233 : .213, raised ? .242 : .163, raised ? .192 : .26, .053);
         if (!small && !raised) {
           for (const toe of [-1, 0, 1]) {
-            skin.volume(p.x + toe*.132,p.y-.012,p.z+.178-abs(toe)*.028,.091,.147,.142,.025);
+            skin.volume(p.x + toe*.128,p.y-.012,p.z+.176-abs(toe)*.031,.085,.148,.145,.026);
           }
         }
       }
     }
     if (rebuild) skin.finish();
     tail.animate(t,blend,moving || stretch,run,sleep,spring);
+    updateHair(skin.vertexCount,rebuild);
   }
 
   function dispose() {
@@ -157,6 +158,7 @@ export function createCat(small = false) {
     const surfaces = new Set<Material>();
     root.traverse(obj => {
       if (!(obj instanceof Mesh)) return;
+      if (obj instanceof InstancedMesh) obj.dispose();
       geometries.add(obj.geometry);
       for (const mat of [obj.material].flat()) surfaces.add(mat);
     });

@@ -11,6 +11,9 @@ export function createSculpt(step: number) {
   const capacity = Math.ceil(64 / (step * step));
   const pos = new Float32Array(capacity * 3), norm = new Float32Array(capacity * 3);
   const colors = new Float32Array(capacity * 3);
+  // A persistent cell coordinate keeps the local tuft distribution stable
+  // when a different paw adds or removes vertices earlier in the mesh.
+  const cell = new Float32Array(capacity);
   const indices = new Uint16Array(capacity * 6);
   const geometry = new BufferGeometry();
   const position = new BufferAttribute(pos, 3).setUsage(DynamicDrawUsage);
@@ -20,6 +23,7 @@ export function createSculpt(step: number) {
   geometry.setAttribute('position', position);
   geometry.setAttribute('normal', normal);
   geometry.setAttribute('color', color);
+  geometry.setAttribute('cell', new BufferAttribute(cell,1));
   geometry.setIndex(index);
 
   // The local bounds keep the cost proportional to the volume of each muscle.
@@ -58,7 +62,7 @@ export function createSculpt(step: number) {
 
   const corners = [0, 1, nx, nx + 1, layer, layer + 1, layer + nx, layer + nx + 1];
   const edges = [0,1, 2,3, 4,5, 6,7, 0,2, 1,3, 4,6, 5,7, 0,4, 1,5, 2,6, 3,7];
-  let count = 0;
+  let count = 0, vertexCount = 0;
   function quad(p: number, u: number, v: number) {
     const a = ids[p], b = ids[p - u], c = ids[p - u - v], d = ids[p - v];
     indices[count++] = a; indices[count++] = b; indices[count++] = c;
@@ -107,6 +111,7 @@ export function createSculpt(step: number) {
         const dx = b+d+g+q-a-c-f-h, dy = c+d+h+q-a-b-f-g, dz = f+g+h+q-a-b-c-d;
         const scale = 1 / Math.max(0.000001, Math.sqrt(dx*dx + dy*dy + dz*dz));
         norm[at] = dx * scale; norm[at+1] = dy * scale; norm[at+2] = dz * scale;
+        cell[n] = p;
         ids[p] = n++;
         if ((b < 0) !== inside) inside ? quad(p, nx, layer) : quad(p, layer, nx);
         if ((c < 0) !== inside) inside ? quad(p, layer, 1) : quad(p, 1, layer);
@@ -114,6 +119,7 @@ export function createSculpt(step: number) {
       }
     }
     if (n > capacity || count > indices.length) throw new Error('Cat mesh exceeded its surface budget');
+    vertexCount = n;
     geometry.setDrawRange(0, count);
     for (const attribute of [position, color, normal, index]) {
       attribute.clearUpdateRanges();
@@ -122,5 +128,5 @@ export function createSculpt(step: number) {
     }
   }
 
-  return { geometry, begin: () => field.fill(1), volume, limb, finish };
+  return { geometry, begin: () => field.fill(1), volume, limb, finish, get vertexCount() { return vertexCount; } };
 }

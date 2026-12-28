@@ -1,9 +1,10 @@
 import {
   DataTexture, DirectionalLight, HemisphereLight, LinearFilter, Mesh, MeshBasicMaterial,
-  OrthographicCamera, PlaneGeometry, Scene, WebGLRenderer,
+  MeshStandardMaterial, OrthographicCamera, PlaneGeometry, Scene, WebGLRenderer,
 } from 'three';
 import type { Pose } from './actions';
 import { createCat } from './rig';
+import { studioLight } from './studioLight';
 
 export interface Frame {
   pose: Pose;
@@ -34,7 +35,14 @@ export function createView(canvas: HTMLCanvasElement, small: boolean) {
   const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power' });
   const scene = new Scene();
   const camera = new OrthographicCamera(-2, 2, 2, -2, 0.1, 50);
-  const cat = createCat(small);
+  // A software WebGL path can spend more than a second instancing individual
+  // hairs. It still gets the groomed, layered coat used by the small window.
+  const gl = renderer.getContext();
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  const driver = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+  const software = /swiftshader|llvmpipe|softpipe|software rasterizer|basic render driver/i.test(driver);
+  const cat = createCat(small,!small && !software);
+  const fill = !small && !software ? studioLight(renderer,camera) : undefined;
   const shadow = groundShadow();
   scene.add(shadow, cat.root, new HemisphereLight(0xfff8f1, 0xffe1d1, 1.58));
   const contacts = [...cat.paws,cat.tail].map(paw => {
@@ -57,11 +65,26 @@ export function createView(canvas: HTMLCanvasElement, small: boolean) {
   cat.root.add(seat);
   light(4, 1, 3, 0xe3edff, 0.66);
   light(2, 3, -4, 0xffe4c0, 3.22);
+  if (fill) {
+    // Custom shaders already output display colours. Make the built-in pad,
+    // fish and whisker shaders do the same before the intermediate pass.
+    scene.traverse(item => {
+      if (!(item instanceof Mesh)) return;
+      const material = item.material;
+      if (material instanceof MeshBasicMaterial || material instanceof MeshStandardMaterial) {
+        material.onBeforeCompile = shader => {
+          shader.fragmentShader = shader.fragmentShader.replace('#include <colorspace_fragment>',
+            'gl_FragColor = sRGBTransferOETF(gl_FragColor);');
+        };
+      }
+    });
+  }
   let center = 1.68, extent = 2.06;
 
   function resize(width: number, height: number, dpr: number) {
     renderer.setPixelRatio(Math.min(2, Math.max(dpr, small ? 2 : 1.5)));
     renderer.setSize(width, height, false);
+    fill?.resize();
     const aspect = width / height;
     camera.left = -2 * aspect;
     camera.right = 2 * aspect;
@@ -69,8 +92,8 @@ export function createView(canvas: HTMLCanvasElement, small: boolean) {
   }
   function draw({ pose, yaw, lookX = 0, lookY = 0 }: Frame, t: number, blend: number) {
     const standing = pose === 'walk' || pose === 'run' || pose === 'stretch';
-    center += ((pose === 'sleep' ? 1.01 : standing ? 1.43 : pose === 'both' ? 1.72 : 1.576) - center) * blend;
-    extent += ((standing ? 2.31 : pose === 'sleep' ? 1.77 : pose === 'both' || pose === 'fish' ? 1.98 : 1.809) - extent) * blend;
+    center += ((pose === 'sleep' ? 1.01 : standing ? 1.43 : pose === 'both' ? 1.72 : 1.546) - center) * blend;
+    extent += ((standing ? 2.31 : pose === 'sleep' ? 1.77 : pose === 'both' || pose === 'fish' ? 1.98 : 1.839) - extent) * blend;
     camera.zoom = 2 / extent;
     camera.updateProjectionMatrix();
     camera.position.set(0, center + .78, 10);
@@ -85,10 +108,12 @@ export function createView(canvas: HTMLCanvasElement, small: boolean) {
       mark.material.opacity = Math.max(0, 1.246 - paw.position.y * 2.9);
       if (paw === cat.tail) mark.material.opacity = Math.max(0, 1.84-paw.position.y*3.16);
     }
-    renderer.render(scene, camera);
+    if (fill) fill.draw(scene);
+    else renderer.render(scene, camera);
   }
   function dispose() {
     cat.dispose();
+    fill?.dispose();
     contacts.forEach(({ mark }) => mark.material.dispose());
     seat.material.dispose();
     shadow.geometry.dispose();

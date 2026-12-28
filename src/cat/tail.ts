@@ -6,7 +6,7 @@ import { ramp, spline, surface } from './surface';
 // and rests next to the forepaw. The last rings form a rounded, seamless tip.
 const curl = [
   [.19,.59,-.93],[.085,.372,-1.235],[-.365,.307,-1.157],[-.745,.308,-.916],
-  [-.872,.319,-.576],[-.891,.32,-.069],[-.86,.323,.258],[-.816,.322,.471],
+  [-.864,.319,-.576],[-.891,.32,-.069],[-.877,.323,.239],[-.789,.322,.537],
 ];
 const { PI, sin, cos } = Math;
 
@@ -20,9 +20,10 @@ export function createTail(root: Group, material: ShaderMaterial, small: boolean
   const geo = surface(sides,rings+cap,(s,t) => {
     const a = 2*PI*s;
     const along = t*(rings+cap)/rings;
-    const stripe = along - .13*cos(a-.58)*cos(Math.max(0,t*(rings+cap)-rings)*PI/(2*cap)) - .011*sin(5*a);
+    const stripe = along - .173*cos(a-.846)*cos(Math.max(0,t*(rings+cap)-rings)*PI/(2*cap)) - .006*sin(5*a);
     const amber = Math.max(
-      ramp(.78,.814,stripe) * (1-ramp(.959,1.022,stripe)),
+      ramp(.755,.802,stripe) * (1-ramp(.95,.995,stripe)),
+      ramp(.271,.305,along+.013*cos(a))*(1-ramp(.357,.389,along+.012*cos(a))),
       ramp(.556,.581,along+.024*cos(a))*(1-ramp(.615,.656,along+.024*cos(a))),
     );
     const tint = mixColor(sable,apricot,amber);
@@ -33,6 +34,8 @@ export function createTail(root: Group, material: ShaderMaterial, small: boolean
   mesh.frustumCulled = false;
   root.add(mesh);
   const pos = geo.getAttribute('position'), norm = geo.getAttribute('normal');
+  const comb = norm.clone();
+  geo.setAttribute('comb',comb);
   const tangent = new Vector3(), across = new Vector3(), normal = new Vector3();
   const axis = new Vector3(), target = new Vector3();
   const coords = Array.from({ length:sides },(_,j) => [cos(j*PI*2/sides),sin(j*PI*2/sides)]);
@@ -49,7 +52,7 @@ export function createTail(root: Group, material: ShaderMaterial, small: boolean
         target.copy(rest[i]);
         target.x += .054*wag + (sleep ? .151*u : 0);
         target.z += .082*wag + (sleep ? .264*u : 0);
-        target.y += .016*(wag+u);
+        target.y += .008*(wag+u);
       }
       spine[i].lerp(target,blend);
     }
@@ -71,11 +74,15 @@ export function createTail(root: Group, material: ShaderMaterial, small: boolean
         axis.copy(normal).multiplyScalar(a*cos(round)).addScaledVector(across,b*cos(round)).addScaledVector(tangent,sin(round));
         if (i===0) axis.copy(tangent).negate();
         norm.setXYZ(k,axis.x,axis.y,axis.z);
-        axis.multiplyScalar(radius).add(spine[index]);
+        comb.setXYZ(k,tangent.x,tangent.y,tangent.z);
+        axis.multiplyScalar(radius);
+        axis.x *= 1+.093*(1-lifted);
+        axis.add(spine[index]);
+        if (axis.y<.179) axis.y -= (1-lifted)*.039*Math.sin(Math.max(0,axis.y)*Math.PI/.179);
         pos.setXYZ(k++,axis.x,axis.y,axis.z);
       }
     }
-    pos.needsUpdate = norm.needsUpdate = true;
+    pos.needsUpdate = norm.needsUpdate = comb.needsUpdate = true;
     tip.position.copy(spine[rings]);
   }
   return { animate, tip };

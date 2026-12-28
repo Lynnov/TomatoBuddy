@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { Frame } from '../cat/scene';
+import { cursorSizes } from '../domain/presets';
+
+const cursorSide = Math.max(...cursorSizes.map(({ size }) => size));
 
 interface CatViewProps extends Frame {
   small?: boolean;
@@ -32,9 +35,14 @@ export function CatView({ pose, yaw, motion, small = false, trackEyes, fallback 
         view.resize(surface.clientWidth || 180, surface.clientHeight || 180, window.devicePixelRatio);
         last = 0;
       }
-      const observer = new ResizeObserver(resize);
-      observer.observe(element);
-      resize();
+      // The square cursor window can change size while it is visible. Keep the
+      // buffer stable so WebKit does not drop its composited layer on resize.
+      const observer = small ? undefined : new ResizeObserver(resize);
+      if (small) view.resize(cursorSide, cursorSide, 2);
+      else {
+        observer?.observe(element);
+        resize();
+      }
       const aim = (event: MouseEvent) => {
         const r = element.getBoundingClientRect();
         const limit = (v: number) => Math.max(-1, Math.min(1, v));
@@ -65,7 +73,7 @@ export function CatView({ pose, yaw, motion, small = false, trackEyes, fallback 
         window.cancelAnimationFrame(id);
         window.removeEventListener('mousemove', aim);
         document.documentElement.removeEventListener('mouseleave', resetAim);
-        observer.disconnect();
+        observer?.disconnect();
         view.dispose();
       };
     }).catch(() => { if (!cancelled) setFailed(true); });
