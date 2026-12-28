@@ -5,6 +5,15 @@ import { cursorSizes } from '../domain/presets';
 const cursorSide = Math.max(...cursorSizes.map(({ size }) => size));
 type Renderer = 'webgl2' | 'cpu' | 'portrait';
 const withoutWebGL = (): Renderer => window.CanvasRenderingContext2D ? 'cpu' : 'portrait';
+type Selection = Renderer | 'preview';
+
+function initialRenderer(): Selection {
+  if (!window.WebGL2RenderingContext) return withoutWebGL();
+  // An occluded WKWebView can draw into the GL buffer without ever
+  // presenting it. Keep a 3D software frame until the window can repaint.
+  if (document.visibilityState === 'hidden' && window.CanvasRenderingContext2D) return 'preview';
+  return 'webgl2';
+}
 
 interface CatViewProps extends Frame {
   small?: boolean;
@@ -17,8 +26,29 @@ export function CatView({ pose, yaw, motion, small = false, trackEyes, fallback 
   const canvas = useRef<HTMLCanvasElement>(null);
   const ownFrame = useRef<Frame>({ pose, yaw });
   const frame = motion ?? ownFrame;
-  const [renderer, setRenderer] = useState<Renderer>(() => window.WebGL2RenderingContext ? 'webgl2' : withoutWebGL());
+  const [selection, setRenderer] = useState<Selection>(initialRenderer);
+  const renderer = selection === 'preview' ? 'cpu' : selection;
   useEffect(() => { Object.assign(ownFrame.current, { pose, yaw }); }, [pose, yaw]);
+
+  useEffect(() => {
+    if (selection !== 'preview') return;
+    let ticket = 0;
+    const onVisibility = () => {
+      window.cancelAnimationFrame(ticket);
+      if (document.visibilityState !== 'visible') return;
+      ticket = window.requestAnimationFrame(() => {
+        if (document.visibilityState === 'visible') {
+          setRenderer(current => current === 'preview' ? 'webgl2' : current);
+        }
+      });
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    onVisibility();
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.cancelAnimationFrame(ticket);
+    };
+  }, [selection]);
 
   useEffect(() => {
     const element = canvas.current;

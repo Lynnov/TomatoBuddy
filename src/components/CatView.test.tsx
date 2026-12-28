@@ -9,8 +9,55 @@ const raster = vi.hoisted(() => ({ resize: vi.fn(), draw: vi.fn(), dispose: vi.f
 vi.mock('../cat/software', () => ({ createSoftwareView: () => raster }));
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it('paints while occluded and waits for a visible animation frame before enabling WebGL', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', class {});
+  vi.stubGlobal('CanvasRenderingContext2D', class {});
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  const { container, unmount } = render(<CatView small pose="paw" yaw={-.2} fallback={null} />);
+  await waitFor(() => expect(raster.draw).toHaveBeenCalled());
+  expect(view.draw).not.toHaveBeenCalled();
+  const first = container.querySelector('canvas')!;
+  expect(first.dataset.renderer).toBe('cpu');
+  visibility.mockReturnValue('visible');
+  fireEvent(document, new Event('visibilitychange'));
+  visibility.mockReturnValue('hidden');
+  fireEvent(document, new Event('visibilitychange'));
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  expect(view.draw).not.toHaveBeenCalled();
+  visibility.mockReturnValue('visible');
+  fireEvent(document, new Event('visibilitychange'));
+  await waitFor(() => expect(view.draw).toHaveBeenCalled());
+  expect(view.draw.mock.calls[0][0]).toMatchObject({ pose:'paw', yaw:-.2 });
+  expect(container.querySelector('canvas')?.dataset.renderer).toBe('webgl2');
+  expect(container.querySelector('canvas')).not.toBe(first);
+  expect(raster.dispose).toHaveBeenCalledOnce();
+  fireEvent(container.querySelector('canvas')!, new Event('webglcontextlost'));
+  await waitFor(() => expect(container.querySelector('canvas')?.dataset.renderer).toBe('cpu'));
+  fireEvent(document, new Event('visibilitychange'));
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  expect(container.querySelector('canvas')?.dataset.renderer).toBe('cpu');
+  unmount();
+});
+
+it('cancels the pending GPU upgrade if an occluded window closes', async () => {
+  vi.stubGlobal('WebGL2RenderingContext', class {});
+  vi.stubGlobal('CanvasRenderingContext2D', class {});
+  vi.stubGlobal('matchMedia', () => ({ matches: true }));
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  const { unmount } = render(<CatView small pose="sit" yaw={0} fallback={null} />);
+  await waitFor(() => expect(raster.draw).toHaveBeenCalled());
+  visibility.mockReturnValue('visible');
+  fireEvent(document, new Event('visibilitychange'));
+  unmount();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  expect(raster.dispose).toHaveBeenCalledOnce();
+  expect(view.draw).not.toHaveBeenCalled();
 });
 
 it('keeps one drawing buffer for the square companion while its display size changes', async () => {
