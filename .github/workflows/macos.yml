@@ -11,7 +11,9 @@ permissions:
 jobs:
   bundle:
     # Build once. Every launch job below extracts the very same signed ZIP.
-    runs-on: macos-15-intel
+    # If the hosted Apple silicon pool cannot assign a machine, retry once
+    # in the Intel pool. Both produce the two architectures in one archive.
+    runs-on: ${{ github.run_attempt == 1 && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 45
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
