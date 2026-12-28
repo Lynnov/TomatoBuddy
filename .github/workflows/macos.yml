@@ -9,7 +9,40 @@ permissions:
   contents: read
 
 jobs:
+  webview:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Check WebGL availability and first draw in WKWebView
+        run: |
+          sw_vers
+          uname -m
+          npm ci
+          npm run build
+          python3 -m http.server 59684 --bind 127.0.0.1 --directory dist &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          swift -swift-version 5 tools/check-macos-webview.swift
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success() && hashFiles('webview.png') != ''
+        with:
+          name: webview-${{ matrix.os }}
+          path: webview.png
+          retention-days: 3
   bundle:
+    # The unpacked bundle has already launched. Diagnose the rendering path
+    # before spending another full Universal build on the same sources.
+    if: github.event_name == 'workflow_dispatch'
     # Build both slices with Apple's SDK on Intel, leaving Apple silicon
     # runners available for the launch test on the affected major version.
     runs-on: macos-15-intel
