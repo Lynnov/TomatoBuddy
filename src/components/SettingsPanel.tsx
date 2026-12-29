@@ -79,9 +79,9 @@ export function SettingsPanel({ settings, onChange }: SettingsPanelProps) {
       </div>
       <p className="settings-note">
         {desktopCursor ? (
-          <>在计时页开启「鼠标跟随」，可选迷你或小号。<br />鼠标位置和按键状态仅在本机即时使用。</>
+          <>在计时页开启鼠标跟随，可选迷你或小号。<br />鼠标位置和按键状态仅在本机即时使用。</>
         ) : (
-          <>迷你和小号都只在当前页面内跟随鼠标。<br />Windows 和 Mac 桌面版支持跨应用跟随。</>
+          <>迷你和小号都能在本页跟随鼠标。<br />Windows 和 Mac 桌面版支持跨应用跟随。</>
         )}
       </p>
     </section>

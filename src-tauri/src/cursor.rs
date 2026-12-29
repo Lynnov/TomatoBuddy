@@ -182,6 +182,10 @@ fn track(
                     let top = place_axis(y, m.top, m.height, size, gap);
                     window.set_position(ScreenPosition::new(left, top))?;
                     if placed_size == 0 {
+                        // Win32 can widen a newly created window to its default
+                        // minimum. Apply the monitor-scaled square before showing it.
+                        #[cfg(windows)]
+                        window.set_size(tauri::PhysicalSize::new(size as u32, size as u32))?;
                         window.show()?;
                     }
                     placed_size = side;
