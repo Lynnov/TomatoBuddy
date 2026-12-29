@@ -26,14 +26,14 @@ describe('desktop cursor bridge', () => {
     const invoke = vi.fn().mockReturnValueOnce(opening).mockResolvedValue(undefined);
     vi.stubGlobal('__TAURI_INTERNALS__', { invoke });
     const { setCursorBuddy } = await import('./cursor');
-    const operations = [setCursorBuddy(true, 104), setCursorBuddy(true, 128), setCursorBuddy(false, 128)];
+    const operations = [setCursorBuddy(true, 80), setCursorBuddy(true, 56), setCursorBuddy(false, 56)];
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
     created();
     await Promise.all(operations);
     expect(invoke.mock.calls.map(([command, args]) => [command, args])).toEqual([
-      ['set_cursor_buddy', { enabled: true, size: 104 }],
-      ['set_cursor_buddy', { enabled: true, size: 128 }],
-      ['set_cursor_buddy', { enabled: false, size: 128 }],
+      ['set_cursor_buddy', { enabled: true, size: 80 }],
+      ['set_cursor_buddy', { enabled: true, size: 56 }],
+      ['set_cursor_buddy', { enabled: false, size: 56 }],
     ]);
   });
 });

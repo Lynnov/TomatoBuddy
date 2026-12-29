@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { Frame } from '../cat/scene';
-import { cursorSizes } from '../domain/presets';
+import { cursorRenderSide } from '../domain/presets';
 
-const cursorSide = Math.max(...cursorSizes.map(({ size }) => size));
 type Renderer = 'webgl2' | 'cpu' | 'portrait';
 const withoutWebGL = (): Renderer => window.CanvasRenderingContext2D ? 'cpu' : 'portrait';
 type Selection = Renderer | 'preview';
@@ -88,7 +87,7 @@ export function CatView({ pose, yaw, motion, small = false, trackEyes, fallback 
       // The square cursor window can change size while it is visible. Keep the
       // buffer stable so WebKit does not drop its composited layer on resize.
       const observer = small ? undefined : new ResizeObserver(resize);
-      if (small) view.resize(cursorSide, cursorSide, 2);
+      if (small) view.resize(cursorRenderSide, cursorRenderSide, 2);
       else {
         observer?.observe(element);
         resize();

@@ -214,10 +214,11 @@ func sampleActions(_ app: NSRunningApplication, _ windowID: Int) {
         guard let png = try? Data(contentsOf: URL(fileURLWithPath: "native-\(name).png")) else { return nil }
         return NSBitmapImageRep(data: png)
     }
-    func cursorPainted() -> Bool {
-        guard let image = bitmap("cursor"), image.pixelsWide == image.pixelsHigh else { return false }
+    func cursorPainted(_ name: String, _ side: Int) -> Bool {
+        guard let image = bitmap(name), image.pixelsWide == image.pixelsHigh,
+              image.pixelsWide == side || image.pixelsWide == 2 * side else { return false }
         var clear = 0, dark = 0, gold = 0
-        let strideBy = max(1, image.pixelsWide / 104)
+        let strideBy = image.pixelsWide / side
         for y in stride(from: 0, to: image.pixelsHigh, by: strideBy) {
             for x in stride(from: 0, to: image.pixelsWide, by: strideBy) {
                 guard let c = image.colorAt(x:x,y:y)?.usingColorSpace(.sRGB) else { continue }
@@ -228,8 +229,9 @@ func sampleActions(_ app: NSRunningApplication, _ windowID: Int) {
                     && c.greenComponent - c.blueComponent > 0.1 { gold += 1 }
             }
         }
-        print("[native actions] cursor clear=\(clear) dark=\(dark) gold=\(gold)")
-        return clear > 1700 && dark > 120 && gold > 50
+        print("[native actions] \(side) pt cursor clear=\(clear) dark=\(dark) gold=\(gold)")
+        let area = side * side
+        return clear > area / 5 && dark > area / 50 && gold > area / 100
     }
     // Exclude the label and button grid when comparing rendered poses.
     func stage(_ name: String, selected: Int) -> [Int]? {
@@ -262,14 +264,25 @@ func sampleActions(_ app: NSRunningApplication, _ windowID: Int) {
     pause(3)
     _ = capture(windowID, 380, "follow")
     let wins = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String:Any]] ?? []
-    for w in wins where (w[kCGWindowOwnerPID as String] as? Int) == Int(pid) {
-        guard let id = w[kCGWindowNumber as String] as? Int,
-              ownWindow(id, 104)?.height == 104 else { continue }
-        _ = capture(id, 104, "cursor")
-        _ = click(122, 530, "鼠标跟随")
-        pause(0.5)
-        break
-    }
+    let ids = wins.filter { ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) }
+        .compactMap { $0[kCGWindowNumber as String] as? Int }
+    guard let id = ids.first(where: { ownWindow($0, 80)?.height == 80 }),
+          capture(id, 80, "cursor"), cursorPainted("cursor", 80),
+          click(343, 32, "设置") else { return }
+    pause(0.8)
+    // Both choices must resize the same painted, transparent window.
+    guard capture(windowID, 380, "settings"), click(271, 454, "迷你") else { return }
+    pause(1.2)
+    guard ownWindow(id, 56)?.height == 56,
+          capture(id, 56, "mini"), cursorPainted("mini", 56),
+          click(329, 454, "小号") else { return }
+    pause(1.2)
+    guard ownWindow(id, 80)?.height == 80,
+          capture(id, 80, "small"), cursorPainted("small", 80),
+          click(37, 32, "返回") else { return }
+    pause(0.8)
+    guard click(122, 530, "鼠标跟随") else { return }
+    pause(0.5)
     guard click(281, 32, "动作") else { return }
     pause(1.8)
     guard capture(windowID, 380, "gallery"), var previous = stage("gallery", selected: 0) else {
@@ -288,10 +301,9 @@ func sampleActions(_ app: NSRunningApplication, _ windowID: Int) {
         guard differences > 200 else { return }
         previous = pose
     }
-    guard cursorPainted() else { return }
     do {
-        try Data("104 both sleep\n".utf8).write(to: URL(fileURLWithPath: "native-actions.ok"))
-        print("PASS: native 104-point cursor, both paws and sleep on the signed app")
+        try Data("80 56 80 both sleep\n".utf8).write(to: URL(fileURLWithPath: "native-actions.ok"))
+        print("PASS: native cursor 80 -> 56 -> 80 points, both paws and sleep on the signed app")
     } catch { print("[native actions] \(error)") }
 }
 

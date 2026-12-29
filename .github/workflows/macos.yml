@@ -16,6 +16,8 @@ jobs:
     # in the Intel pool. Both produce the two architectures in one archive.
     runs-on: ${{ github.run_attempt == 1 && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 45
+    outputs:
+      archive_digest: ${{ steps.archive.outputs.sha256 }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
       CARGO_TERM_COLOR: never
@@ -43,12 +45,14 @@ jobs:
       - name: Bundle using the macOS SDK
         run: npm run tauri -- build --target universal-apple-darwin --bundles app --ci -- --locked
       - name: Ad hoc sign and archive with macOS tools
+        id: archive
         run: |
           app="src-tauri/target/universal-apple-darwin/release/bundle/macos/TomatoBuddy.app"
           codesign --force --sign - --timestamp=none "$app"
           codesign --verify --strict --deep --all-architectures --verbose=2 "$app"
           ditto -c -k --keepParent "$app" TomatoBuddy-macOS-Universal.zip
-          shasum -a 256 TomatoBuddy-macOS-Universal.zip
+          shasum -a 256 TomatoBuddy-macOS-Universal.zip | tee archive.sha256
+          echo "sha256=$(cut -d ' ' -f 1 archive.sha256)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: TomatoBuddy-macOS-Universal
@@ -84,6 +88,7 @@ jobs:
         id: source
         env:
           RESULT: ${{ needs.bundle.result }}
+          BUNDLE_DIGEST: ${{ needs.bundle.outputs.archive_digest }}
           MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           if [[ "$RESULT" == skipped ]]; then
@@ -92,7 +97,9 @@ jobs:
             echo "run=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
             echo "digest=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
           else
+            [[ "$BUNDLE_DIGEST" =~ ^[0-9a-f]{64}$ ]] || exit 1
             echo "run=$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
+            echo "digest=$BUNDLE_DIGEST" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -104,9 +111,7 @@ jobs:
         env:
           DIGEST: ${{ steps.source.outputs.digest }}
         run: |
-          if [[ -n "$DIGEST" ]]; then
-            echo "$DIGEST  TomatoBuddy-macOS-Universal.zip" | shasum -a 256 --check -
-          fi
+          echo "$DIGEST  TomatoBuddy-macOS-Universal.zip" | shasum -a 256 --check -
           caffeinate -diu -t 160 bash tools/verify-macos.sh TomatoBuddy-macOS-Universal.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && hashFiles('timer.png') != ''
@@ -136,19 +141,13 @@ jobs:
           # the local page is ready before WebKit issues its first request.
           curl --noproxy '*' --fail --retry 15 --retry-connrefused --retry-delay 1 -sS http://127.0.0.1:59684/ | cmp - dist/index.html
           swift -swift-version 5 tools/check-macos-webview.swift
-          if [[ "${{ steps.timer.outcome }}" == "failure" || "${{ steps.source.outputs.digest }}" != "" ]]; then
-            # Compare an AppKit-only window with plain and transparent
-            # WKWebViews on failure. For pinned archives also test the
-            # matching production UI in an isolated system web view.
-            mkdir -p presentation
-            swiftc -swift-version 5 -parse-as-library tools/check-macos-presentation.swift -o "$RUNNER_TEMP/presentation"
-            if [[ "${{ steps.timer.outcome }}" == "failure" ]]; then
-              caffeinate -diu -t 120 "$RUNNER_TEMP/presentation"
-            fi
-            if [[ "${{ steps.source.outputs.digest }}" != "" ]]; then
-              caffeinate -diu -t 120 "$RUNNER_TEMP/presentation" --actions
-            fi
+          # Inspect the matching production UI in an isolated system web view.
+          mkdir -p presentation
+          swiftc -swift-version 5 -parse-as-library tools/check-macos-presentation.swift -o "$RUNNER_TEMP/presentation"
+          if [[ "${{ steps.timer.outcome }}" == "failure" ]]; then
+            caffeinate -diu -t 120 "$RUNNER_TEMP/presentation"
           fi
+          caffeinate -diu -t 120 "$RUNNER_TEMP/presentation" --actions
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && hashFiles('webview.png') != ''
         with:
@@ -163,10 +162,11 @@ jobs:
           path: presentation/*.png
           overwrite: true
           retention-days: 7
-      - name: Require an actual cursor window and two changes of pose
-        if: ${{ steps.source.outputs.digest != '' }}
+      - name: Require both cursor sizes in one native window and two changes of pose
         run: |
           test -s native-cursor.png
+          test -s native-mini.png
+          test -s native-small.png
           test -s native-both.png
           test -s native-sleep.png
-          grep -Fx '104 both sleep' native-actions.ok
+          grep -Fx '80 56 80 both sleep' native-actions.ok

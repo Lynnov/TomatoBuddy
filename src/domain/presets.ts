@@ -9,9 +9,10 @@ export const PRESETS: Record<Exclude<PresetKey, 'custom'>, { label: string; focu
 export const cursorSizes = [
   { size: 56, label: '迷你' },
   { size: 80, label: '小号' },
-  { size: 104, label: '标准' },
-  { size: 128, label: '大号' },
 ] as const;
+
+// Keep the 256 × 256 drawing buffer at 2x for both compact window sizes.
+export const cursorRenderSide = 128;
 
 export const defaultSettings: UserSettings = {
   focusMinutes: 25,
@@ -22,6 +23,6 @@ export const defaultSettings: UserSettings = {
   restoreSession: true,
   defaultMiniMode: false,
   cursorEnabled: false,
-  cursorSize: 104,
+  cursorSize: 80,
   hideCursorOnFocus: false,
 };

@@ -1,5 +1,5 @@
 import { StrictMode } from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 
@@ -20,24 +20,27 @@ afterEach(() => {
 });
 
 describe('cursor companion', () => {
-  it('enlarges the follower in place, remembers the size and flips near screen edges', () => {
+  it('offers only mini and small, resizes in place and remembers mini near screen edges', () => {
     const page = render(<App />);
     fireEvent.click(toggle());
     const cat = follower();
     const edge = window.innerWidth - 2;
     move(edge);
-    expect(cat).toHaveStyle({ width: '104px', height: '104px', transform: `translate3d(${edge - 118}px, 94px, 0)` });
+    expect(cat).toHaveStyle({ width: '80px', height: '80px', transform: `translate3d(${edge - 94}px, 94px, 0)` });
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
-    expect(screen.getByRole('button', { name: '标准' })).toHaveAttribute('aria-pressed', 'true');
-    for (const [name, size] of [['迷你', 56], ['小号', 80], ['标准', 104], ['大号', 128]] as const) {
-      fireEvent.click(screen.getByRole('button', { name }));
+    const sizes = within(screen.getByRole('group', { name: '跟随猫大小' }));
+    expect(sizes.getAllByRole('button').map(button => button.textContent)).toEqual(['迷你', '小号']);
+    expect(sizes.getByRole('button', { pressed: true })).toHaveTextContent('小号');
+    for (const [name, size] of [['迷你', 56], ['小号', 80], ['迷你', 56]] as const) {
+      fireEvent.click(sizes.getByRole('button', { name }));
+      expect(sizes.getByRole('button', { pressed: true })).toHaveTextContent(name);
       expect(follower()).toBe(cat);
       expect(cat).toHaveStyle({ width: `${size}px`, height: `${size}px`, transform: `translate3d(${edge - size - 14}px, 94px, 0)` });
     }
     page.unmount();
     render(<App />);
     expect(toggle()).toBeChecked();
-    expect(follower()).toHaveStyle({ width: '128px', height: '128px' });
+    expect(follower()).toHaveStyle({ width: '56px', height: '56px' });
   });
   it('holds a quick tap long enough to see the raised paw', () => {
     render(<App />);

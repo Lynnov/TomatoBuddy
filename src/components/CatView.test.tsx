@@ -88,11 +88,10 @@ it('keeps one drawing buffer for the square companion while its display size cha
       <CatView small pose="sit" yaw={0} fallback={null} />
     </div>
   );
-  const { rerender, unmount } = render(cat(104));
-  const maxSide = Math.max(...cursorSizes.map(item => item.size));
+  const { rerender, unmount } = render(cat(80));
   await waitFor(() => expect(view.resize).toHaveBeenCalled());
   for (const { size } of cursorSizes) rerender(cat(size));
-  expect(view.resize).toHaveBeenCalledExactlyOnceWith(maxSide, maxSide, 2);
+  expect(view.resize).toHaveBeenCalledExactlyOnceWith(128, 128, 2);
   expect(observe).not.toHaveBeenCalled();
   unmount();
   expect(view.dispose).toHaveBeenCalledOnce();

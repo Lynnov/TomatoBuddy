@@ -1,3 +1,5 @@
+pub const CURSOR_SIZES: [i32; 2] = [56, 80];
+
 // Use the same screen units for all inputs, including negative monitor origins.
 pub fn place_axis(pointer: i32, origin: i32, span: i32, size: i32, gap: i32) -> i32 {
     let limit = origin + (span - size).max(0);
@@ -10,7 +12,7 @@ pub fn place_axis(pointer: i32, origin: i32, span: i32, size: i32, gap: i32) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::place_axis;
+    use super::{place_axis, CURSOR_SIZES};
 
     #[test]
     fn leaves_click_point_clear_and_flips_before_the_edge() {
@@ -21,7 +23,7 @@ mod tests {
 
     #[test]
     fn all_sizes_clear_the_pointer_and_stay_on_screen() {
-        for side in [56, 80, 104, 128] {
+        for side in CURSOR_SIZES {
             for dpi in [1.0, 1.25, 1.5, 2.0] {
                 let size = (side as f64 * dpi).round() as i32;
                 let gap = (14.0_f64 * dpi).round() as i32;

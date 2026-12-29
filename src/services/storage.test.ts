@@ -5,10 +5,10 @@ import { defaultSettings } from '../domain/presets';
 import { createDailyStats } from '../domain/stats';
 
 describe('storage service', () => {
-  it('upgrades old follower sizes without changing the opt-in or accepting invalid sizes', () => {
-    for (const cursorSize of [undefined, 0, 999, '80', null, { size: 80 }]) {
-      localStorage.setItem('tomato-buddy:v1', JSON.stringify({ settings: { cursorEnabled: true, cursorSize } }));
-      expect(loadAppStorage('2026-05-11').settings).toMatchObject({ cursorEnabled: true, cursorSize: 104 });
+  it.each([true, false])('preserves compact sizes and migrates retired sizes to small with opt-in %s', cursorEnabled => {
+    for (const cursorSize of [56, 80, 104, 128, undefined, 0, 999, '80', null, { size: 80 }]) {
+      localStorage.setItem('tomato-buddy:v1', JSON.stringify({ settings: { cursorEnabled, cursorSize } }));
+      expect(loadAppStorage('2026-05-11').settings).toMatchObject({ cursorEnabled, cursorSize: cursorSize === 56 ? 56 : 80 });
     }
   });
   it('does not start a desktop follower for legacy or malformed preferences', () => {

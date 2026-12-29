@@ -1,4 +1,4 @@
-use crate::placement::place_axis;
+use crate::placement::{place_axis, CURSOR_SIZES};
 use serde::Serialize;
 use std::{
     sync::{
@@ -37,7 +37,7 @@ pub async fn set_cursor_buddy(
     if window.label() != "main" {
         return Err("Only the timer can toggle the companion".into());
     }
-    if !matches!(size, 56 | 80 | 104 | 128) {
+    if !CURSOR_SIZES.contains(&size) {
         return Err("Unsupported companion size".into());
     }
     let side = size as f64;
