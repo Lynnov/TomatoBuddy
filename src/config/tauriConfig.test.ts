@@ -12,6 +12,14 @@ function readCapability(identifier: string) {
 }
 
 describe('tauri config', () => {
+  it('reserves one stable Windows class for the timer across builds and install directories', () => {
+    const windows = tauriConfig.app.windows;
+    const timer = windows.find(window => window.label === 'main');
+    const className = `${tauriConfig.identifier}.timer`;
+    expect(timer).toHaveProperty('windowClassname', className);
+    expect(windows.filter(window => window.windowClassname === className)).toHaveLength(1);
+  });
+
   it('ships the macOS icons and enables transparent desktop companions', () => {
     expect(tauriConfig.app.macOSPrivateApi).toBe(true);
     expect(macConfig.bundle.macOS.minimumSystemVersion).toBe('13.0');

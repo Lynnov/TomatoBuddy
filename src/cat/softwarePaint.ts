@@ -1,5 +1,7 @@
 import type { Vector2, Vector3 } from 'three';
+import { facialFeatures } from './breed';
 import { ramp } from './surface';
+import type { HouseModel } from '../companions/types';
 
 // Software equivalents of the principal colour fields in coat.ts and bib.ts.
 // Cache the many fixed markings in local coordinates. Only the skin between
@@ -90,10 +92,52 @@ export function body(out: Float32Array, i: number, px: number, py: number, pz: n
 
 // The same curved cornea, pupil displacement and eyelid interpolation as the
 // GPU path. Interpolating the lens coordinates keeps the pupil round up close.
-export function eye(dst: Uint8ClampedArray, i: number, u: number, v: number, gaze: Vector2, blink: number) {
+export function eye(dst: Uint8ClampedArray, i: number, u: number, v: number, gaze: Vector2, blink: number, model:HouseModel='suki', side=1) {
   const radius = sqrt(u*u+v*v);
+  const design=facialFeatures(model);
+  if(design) {
+    // Match the lid contour, iris centre and studio light of breedEyes.ts.
+    // Omit the subpixel fibres and secondary highlights at fallback resolution.
+    const dog=model==='dachshund', rag=model==='ragdoll', x=u*side;
+    const y=v*(1-.081*x*x+.053*v+.051*x-.099*max(0,-v)*(1-x*x))-(x>0?-.046:.291)*x*x;
+    const dx=u-gaze.x,dy=y-gaze.y;
+    const [w,h]=design.pupil;
+    const pupil=ramp(.968,1.036,sqrt(sq((dx+side*.042)/w)+sq((dy-.072)/h)));
+    const ux=rag?(u-.562*gaze.x+.033-side*.007)/(.973-.012*side):dx/(dog?.873:.948);
+    const uy=rag?(y-.59*gaze.y-.012)/1.04:(dy-(dog?.031:.015))/(dog?1.062:1.008);
+    const rho=sqrt(ux*ux+uy*uy);
+    const lower=1-ramp(-.87,.18,y),upper=ramp(-.15,.63,y);
+    const band=ramp(.56,.827,rho);
+    const tint=.273+.248*band+.476*ramp(-.64,.894,-uy+.181*ux);
+    const rim=ramp(.872,.985,rho);
+    const caustic=.137*exp(-30*sq(rho-.801))*lower*band;
+    const white=ramp(.957,1.026,rho);
+    const shade=1-.595*ramp(.145,.891,y+.242*u*u);
+    const floor=rag?1-ramp(-.094,.082,y+.116-.049*u*u-.125*u+.016*side):
+      1-ramp(-.041,.034,y+.14+.046*u*u-.019*u);
+    const offset=u-(.198+.22*gaze.x-.118*side);
+    const wy=y-.429-(rag?.098+.055*side+.163*offset:0);
+    const wx=offset+(rag?.041+.016*side+.139*wy:.074*wy);
+    const glint=rag?1-ramp(.539,1.275,sq(wx/(.199-.01*side))+sq(wy*(1-.034*side)/(.162-.004*side))):
+      1-ramp(.778,1.096,sq(wx/.19)+sq(wy/.166));
+    const glow=.124*exp(-2.42*sq(u+.143))*ramp(.066,.386,y+.034*u*u);
+    const lash=ramp(.951-.072*upper,.998-.066*upper,radius);
+    const closed=ramp(.467,.959,blink);
+    for(let k=0;k<3;k++) {
+      const edge=dog?[.152,.052,.024][k]:rag?[.045,.068,.168][k]:[.043,.109,.223][k];
+      const iris=mix(mix(edge,design.iris[k],tint)+caustic,.67*edge,rim);
+      const globe=mix(iris,.58+.23*lower,white)*shade;
+      const pupilInk=mix(.051,dog?.115:rag?[.13,.134,.252][k]:.172,floor);
+      const col=(mix(pupilInk,globe,pupil)+glow)*(1-.334*ramp(.279,.83,y));
+      const lid=[.149,.072,.054][k];
+      const wet=mix(mix(col,.754,glint),lid+.24*lower,lash);
+      dst[i+k]=255*mix(wet,lid,closed);
+    }
+    return;
+  }
   const gold = ramp(-.98,.56,-v+.1*u);
-  const pupil = ramp(.934,1.055,sq((u-gaze.x)/.577)+sq((v-gaze.y-.077)/.72));
+  const [w,h]=model==='cloud'?[.646,.747]:model==='pudding'?[.821,.852]:[.577,.72];
+  const pupil = ramp(.934,1.055,sq((u-gaze.x)/w)+sq((v-gaze.y-.077)/h));
   const rim = ramp(.879-.04*v,.966-.025*v,radius);
   const lower = ramp(.11,.98,-v);
   const warm = exp(-22*sq(radius-.823))*lower;
@@ -105,6 +149,18 @@ export function eye(dst: Uint8ClampedArray, i: number, u: number, v: number, gaz
   const closed = ramp(.58,.94,blink);
   const channel = (black: number, iris: number, edge: number, light: number, lid: number) =>
     255*mix(mix(mix(mix(black,iris,pupil)*shade,edge,rim)+glow,light,gleam),lid,closed);
+  if (model==='cloud') {
+    dst[i]=channel(.035+.082*floor,.055+.193*gold+.229*warm,.042+.048*lower,1,.142);
+    dst[i+1]=channel(.048+.097*floor,.133+.54*gold+.192*warm,.068+.104*lower,.928,.143);
+    dst[i+2]=channel(.079+.103*floor,.225+.696*gold+.112*warm,.103+.127*lower,.819,.179);
+    return;
+  }
+  if (model==='pudding') {
+    dst[i]=channel(.046+.078*floor,.097+.204*gold+.145*warm,.079+.08*lower,1,.202);
+    dst[i+1]=channel(.038+.073*floor,.061+.147*gold+.14*warm,.052+.047*lower,.928,.139);
+    dst[i+2]=channel(.043+.071*floor,.043+.114*gold+.092*warm,.044+.02*lower,.819,.096);
+    return;
+  }
   dst[i] = channel(.068+.096*floor,.193+.659*gold+.127*warm,.116+.136*lower,1,.227);
   dst[i+1] = channel(.052+.067*floor,.102+.472*gold+.14*warm,.063+.065*lower,.928,.126);
   dst[i+2] = channel(.039+.049*floor,.04+.147*gold+.086*warm,.044+.011*lower,.819,.089);

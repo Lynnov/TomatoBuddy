@@ -47,7 +47,7 @@ func hasRenderedCat(_ filename: String = "timer.png") -> Bool {
 // Ask the system for only the app window we just opened. On virtual Macs
 // the screencapture utility can return a PNG with just the traffic lights.
 @available(macOS 14.0, *)
-func isolatedCapture(_ id: CGWindowID, _ pid: pid_t, composite: Bool) -> Bool {
+func isolatedCapture(_ id: CGWindowID, _ pid: pid_t, composite: Bool, to filename: String = "timer.png") -> Bool {
     final class Capture {
         var png: Data?
         var finished = false
@@ -90,16 +90,16 @@ func isolatedCapture(_ id: CGWindowID, _ pid: pid_t, composite: Bool) -> Bool {
     task.cancel()
     guard let png = result.png else { return false }
     do {
-        try png.write(to: URL(fileURLWithPath: "timer.png"), options: .atomic)
-        print("Checking ScreenCaptureKit timer image, composite=\(composite)")
-        return hasRenderedCat()
+        try png.write(to: URL(fileURLWithPath: filename), options: .atomic)
+        print("Captured \(filename) with ScreenCaptureKit, composite=\(composite)")
+        return true
     } catch { return false }
 }
 
 // Test real buttons in the signed archive on a disposable GitHub-hosted
 // Mac only. Never ask the system for permissions or adjust preferences.
 // The shipped application does not include this test.
-func sampleActions(_ app: NSRunningApplication, _ windowID: Int) {
+func sampleActions(_ app: NSRunningApplication, _ windowID: Int, useKit: Bool) {
     let env = ProcessInfo.processInfo.environment
     guard env["GITHUB_REPOSITORY"] == "Lynnov/TomatoBuddy",
           env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-hosted",
@@ -203,6 +203,9 @@ func sampleActions(_ app: NSRunningApplication, _ windowID: Int) {
     }
     func capture(_ id: Int, _ width: Int, _ name: String) -> Bool {
         guard ownWindow(id, width) != nil else { return false }
+        if useKit, #available(macOS 14.0, *) {
+            return isolatedCapture(CGWindowID(id), pid, composite: false, to: "native-\(name).png")
+        }
         let tool = Process()
         tool.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         tool.arguments = ["-x", "-o", "-l", String(id), "native-\(name).png"]
@@ -307,9 +310,67 @@ func sampleActions(_ app: NSRunningApplication, _ windowID: Int) {
     } catch { print("[native actions] \(error)") }
 }
 
+// Test Launch Services and a real second process separately. Hiding the
+// original first catches a second process that just exits without waking it.
+func checkSingleInstance(_ app: NSRunningApplication, _ windowID: Int, _ path: URL) {
+    func stop(_ message: String) -> Never {
+        _ = app.terminate()
+        fail(message)
+    }
+    func eventually(_ condition: () -> Bool) -> Bool {
+        let limit = Date().addingTimeInterval(8)
+        while Date() < limit && !app.isTerminated {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        return false
+    }
+    func originalOnScreen() -> Bool {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                  kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.contains {
+            ($0[kCGWindowOwnerPID as String] as? Int) == Int(app.processIdentifier)
+                && ($0[kCGWindowNumber as String] as? Int) == windowID
+        }
+    }
+    func hideOriginal() {
+        guard app.hide(), eventually({ app.isHidden && !originalOnScreen() }) else {
+            stop("Could not hide the test timer before reopening it")
+        }
+    }
+
+    hideOriginal()
+    let reopen = NSWorkspace.OpenConfiguration()
+    reopen.createsNewApplicationInstance = false
+    var reopenedPID: pid_t?
+    NSWorkspace.shared.openApplication(at: path, configuration: reopen) { running, error in
+        if let error = error { stop("Reopen failed: \(error)") }
+        reopenedPID = running?.processIdentifier
+    }
+    guard eventually({ reopenedPID == app.processIdentifier && !app.isHidden && originalOnScreen() }) else {
+        stop("Finder-style reopen did not restore the same timer")
+    }
+
+    hideOriginal()
+    let second = Process()
+    second.executableURL = Bundle(url: path)?.executableURL
+    do { try second.run() } catch { stop("Second launch failed: \(error)") }
+    guard eventually({ !second.isRunning }) else {
+        if second.isRunning { second.terminate() }
+        stop("A duplicate timer process kept running")
+    }
+    guard second.terminationStatus == 0, eventually({ !app.isHidden && originalOnScreen() }) else {
+        stop("The second launch did not wake the original timer")
+    }
+    print("PASS: both launches restored PID \(app.processIdentifier), window \(windowID)")
+}
+
 let path = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true).standardizedFileURL
 guard let identifier = Bundle(url: path)?.bundleIdentifier else {
     fail("Missing application identifier")
+}
+guard NSRunningApplication.runningApplications(withBundleIdentifier: identifier).isEmpty else {
+    fail("Please quit the existing TomatoBuddy before testing the archive")
 }
 let options = NSWorkspace.OpenConfiguration()
 options.createsNewApplicationInstance = true
@@ -373,8 +434,8 @@ while Date() < deadline {
             if !rendered && !checkedIsolated {
                 checkedIsolated = true
                 if #available(macOS 14.0, *) {
-                    rendered = isolatedCapture(CGWindowID(windowID), app.processIdentifier, composite: false)
-                        || isolatedCapture(CGWindowID(windowID), app.processIdentifier, composite: true)
+                    rendered = (isolatedCapture(CGWindowID(windowID), app.processIdentifier, composite: false) && hasRenderedCat())
+                        || (isolatedCapture(CGWindowID(windowID), app.processIdentifier, composite: true) && hasRenderedCat())
                 }
                 if !app.isActive { _ = app.activate(options: [.activateAllWindows]) }
             }
@@ -409,12 +470,13 @@ while Date() < deadline {
                     fail("The rendered cat did not persist")
                 }
                 print("PASS: the next sample still contains the rendered cat")
-                sampleActions(app, windowID)
             }
+            sampleActions(app, windowID, useKit: !firstFrame)
         } else {
             print("No capture permission or outside CI. Checking window stability only.")
         }
         print("PASS: \(identifier) finished launching. Its main window remained on screen for 8 seconds.")
+        checkSingleInstance(app, windowID, path)
         _ = app.terminate()
         exit(0)
     }

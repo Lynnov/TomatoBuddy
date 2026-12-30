@@ -125,6 +125,21 @@ func checkActions(_ web: WKWebView) async throws {
     let count = try await web.evaluateJavaScript("window.sukiCheck.count()")
     guard (count as? Int) == 12 else { throw NSError(domain: "Missing poses", code: 1) }
     print("PASS: 12 distinct rendered 3D poses in the system WKWebView")
+    _ = try await web.evaluateJavaScript("window.sukiCheck.startTutu()")
+    let deadline = Date().addingTimeInterval(40)
+    while Date() < deadline {
+        try await Task.sleep(nanoseconds: 250_000_000)
+        let status = try await web.evaluateJavaScript("window.sukiCheck.tutuStatus") as? String
+        if status == "pending" { continue }
+        try await snapshot(web, "tutu")
+        guard status == "passed" else {
+            print("Tutu: \(status ?? "missing result")")
+            throw NSError(domain: "Tutu rendering", code: 1)
+        }
+        print("PASS: Tutu is second of eight, with a painted timer, follower and distinct double-paw and sleep frames")
+        return
+    }
+    throw NSError(domain: "Tutu timed out", code: 2)
 }
 
 @MainActor

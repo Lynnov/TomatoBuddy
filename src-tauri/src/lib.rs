@@ -1,9 +1,14 @@
 #[cfg(any(windows, target_os = "macos"))]
 mod cursor;
+#[cfg(any(target_os = "macos", test))]
+mod instance_lock;
 #[cfg(target_os = "macos")]
 mod mac_surface;
 #[cfg(any(windows, target_os = "macos", test))]
 mod placement;
+#[cfg(any(windows, target_os = "macos"))]
+#[cfg_attr(target_os = "macos", path = "single_instance_macos.rs")]
+mod single_instance;
 
 // Virtual macOS can report a fully populated WebGL buffer but never present
 // that layer in a transparent window. Read the OS's one-bit virtualization
@@ -28,6 +33,15 @@ fn prefers_software_3d() -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    // Decide before Tauri creates any window or reads the shared timer state.
+    #[cfg(any(windows, target_os = "macos"))]
+    let Some(_instance) = single_instance::claim_or_show(context.config())
+        .expect("could not check for a running TomatoBuddy")
+    else {
+        return;
+    };
+
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = if prefers_software_3d() {
@@ -52,7 +66,10 @@ pub fn run() {
                 }
             }
         });
+    #[cfg(target_os = "macos")]
+    single_instance::run(builder.build(context).expect("error building TomatoBuddy"));
+    #[cfg(not(target_os = "macos"))]
     builder
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running TomatoBuddy");
 }

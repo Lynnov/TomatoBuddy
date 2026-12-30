@@ -2,7 +2,7 @@ name: TomatoBuddy macOS
 
 on:
   push:
-    branches: [build/macos-suki-v3-20261228]
+    branches: [build/macos-suki-v3-20261228, build/macos-tutu-20261230]
   workflow_dispatch:
 
 permissions:
@@ -41,7 +41,7 @@ jobs:
         run: npm ci --fetch-timeout=60000 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=20000
       - name: Run the web tests
         timeout-minutes: 6
-        run: npm test
+        run: npm test -- --maxWorkers=4
       - name: Bundle using the macOS SDK
         run: npm run tauri -- build --target universal-apple-darwin --bundles app --ci -- --locked
       - name: Ad hoc sign and archive with macOS tools
@@ -50,7 +50,12 @@ jobs:
           app="src-tauri/target/universal-apple-darwin/release/bundle/macos/TomatoBuddy.app"
           codesign --force --sign - --timestamp=none "$app"
           codesign --verify --strict --deep --all-architectures --verbose=2 "$app"
-          ditto -c -k --keepParent "$app" TomatoBuddy-macOS-Universal.zip
+          package="$(mktemp -d)"
+          ditto "$app" "$package/TomatoBuddy.app"
+          cp docs/Mac使用说明.txt "$package/使用说明.txt"
+          cp docs/多角色与照片.md "$package/"
+          ditto -c -k "$package" TomatoBuddy-macOS-Universal.zip
+          unzip -l TomatoBuddy-macOS-Universal.zip
           shasum -a 256 TomatoBuddy-macOS-Universal.zip | tee archive.sha256
           echo "sha256=$(cut -d ' ' -f 1 archive.sha256)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

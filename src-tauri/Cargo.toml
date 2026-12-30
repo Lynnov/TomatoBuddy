@@ -1,6 +1,6 @@
 [package]
 name = "tomato-buddy"
-version = "0.1.0"
+version = "0.2.0"
 description = "A pixel cat pomodoro desktop companion"
 authors = ["TomatoBuddy"]
 edition = "2021"
@@ -18,13 +18,22 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSCell", "NSControl", "NSImage", "NSImageView", "NSResponder", "NSView", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSEnumerator", "NSGeometry", "NSTimer", "NSProcessInfo", "block2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "NSDictionary", "NSDistributedNotificationCenter", "NSEnumerator", "NSGeometry",
+    "NSNotification", "NSProcessInfo", "NSString", "NSTimer", "block2",
+] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["WKWebView", "WKSnapshotConfiguration", "block2", "objc2-app-kit"] }
 libc = "0.2"
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGEvent", "CGEventSource", "CGEventTypes"] }

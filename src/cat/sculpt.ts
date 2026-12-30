@@ -2,19 +2,21 @@ import { BufferAttribute, BufferGeometry, DynamicDrawUsage, Vector3 } from 'thre
 
 // Blend a small set of anatomical volumes, then extract their shared skin with
 // surface nets. The grid, vertices and index buffers are reused across poses.
-export function createSculpt(step: number) {
-  const startX = -1.65, startY = -0.42, startZ = -1.79;
-  const nx = Math.ceil(3.3 / step), ny = Math.ceil(3.52 / step), nz = Math.ceil(4.52 / step);
+const original = { startX:-1.65, startY:-.42, startZ:-1.79, width:3.3, height:3.52, depth:4.52, area:64 };
+export function createSculpt(step: number, bounds=original) {
+  const {startX,startY,startZ,width,height,depth,area}=bounds;
+  const nx = Math.ceil(width / step), ny = Math.ceil(height / step), nz = Math.ceil(depth / step);
   const layer = nx * ny;
   const field = new Float32Array(layer * nz);
-  const ids = new Uint16Array(field.length);
-  const capacity = Math.ceil(64 / (step * step));
+  const capacity = Math.ceil(area / (step * step));
+  const Ids = capacity>65535 ? Uint32Array : Uint16Array;
+  const ids = new Ids(field.length);
   const pos = new Float32Array(capacity * 3), norm = new Float32Array(capacity * 3);
   const colors = new Float32Array(capacity * 3);
   // A persistent cell coordinate keeps the local tuft distribution stable
   // when a different paw adds or removes vertices earlier in the mesh.
   const cell = new Float32Array(capacity);
-  const indices = new Uint16Array(capacity * 6);
+  const indices = new Ids(capacity * 6);
   const geometry = new BufferGeometry();
   const position = new BufferAttribute(pos, 3).setUsage(DynamicDrawUsage);
   const normal = new BufferAttribute(norm, 3).setUsage(DynamicDrawUsage);

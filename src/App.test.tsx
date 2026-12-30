@@ -15,6 +15,17 @@ afterEach(() => {
 });
 
 describe('App', () => {
+  it('keeps the library open when focus ends and shows a way back to the credited reminder',()=>{
+    render(<App/>);
+    fireEvent.click(screen.getByRole('button',{name:'开始专注'}));
+    fireEvent.click(screen.getByRole('button',{name:'打开我的伙伴'}));
+    act(()=>{vi.setSystemTime(Date.now()+1500_000);vi.advanceTimersByTime(1000);});
+    expect(screen.getByRole('heading',{name:'我的伙伴'})).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'专注完成，返回计时'}));
+    expect(screen.getByText('今日小鱼干：1 条')).toBeInTheDocument();
+    expect(screen.getByText('猫猫奖励你一条小鱼干。')).toBeInTheDocument();
+  });
+
   it('lets the user try each 3D action and rotate the scene while the clock keeps running', () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: '开始专注' }));

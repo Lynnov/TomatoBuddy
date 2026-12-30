@@ -1,5 +1,5 @@
 import {
-  DepthTexture, Mesh, NearestFilter, NoBlending, OrthographicCamera,
+  DepthTexture, Matrix4, Mesh, NearestFilter, NoBlending, type Object3D, OrthographicCamera,
   PlaneGeometry, Scene, ShaderMaterial, Vector2, WebGLRenderer, WebGLRenderTarget,
 } from 'three';
 
@@ -10,7 +10,18 @@ const fragment = `
   varying vec2 vUv;
   uniform sampler2D subject, depths;
   uniform vec2 pixel;
-  uniform float depthRange, scale, radius;
+  #ifdef LONG_NAPE
+    uniform mat4 clipToHead;
+    // The opaque jaw meets the neck *underneath* the longer, translucent
+    // hairs. The depth texture only sees that joint. Scatter its shadow
+    // through the nape instead of tracing it on the outside of the coat.
+    float nape(float z) {
+      vec3 p=(clipToHead*vec4(vUv*2.-1.,2.*z-1.,1.)).xyz;
+      float band=smoothstep(-.81,-.598,p.y)*(1.-smoothstep(-.285,-.128,p.y));
+      return band*(1.-smoothstep(.128,.362,p.z))*(1.-smoothstep(.984,1.161,abs(p.x)));
+    }
+  #endif
+  uniform float depthRange, scale, radius, fine;
   float contact(float z, vec2 at, float distanceAlong) {
     float dz=(z-textureLod(depths,at,0.).r)*depthRange;
     // Negative depths include the background. Keep their negative weight
@@ -42,18 +53,22 @@ const fragment = `
       texture2D(subject,vUv+h*vec2(.94,-.39))+
       texture2D(subject,vUv+h*vec2(.39,.94))+
       texture2D(subject,vUv+h*vec2(-.94,.39));
-    vec4 colour=mix(base,around*.25,.544);
+    vec4 colour=mix(base,around*.25,mix(.544,.32,fine));
     float z=texture2D(depths,vUv).r;
     if(z<.999) {
       // Pale fibres scatter the fill light into a crease. A depth step alone
       // would trace a hard dark line across the entire white ruff.
       float down=smoothstep(.544,.812,base.r)*smoothstep(.352,.618,base.b);
-      colour.rgb*=1.-vec3(.193,.254,.28)*ambient(z)*(1.-.884*down);
+      float shade=ambient(z)*(1.-mix(.884,.837,fine)*down);
+      #ifdef LONG_NAPE
+        shade*=1.-nape(z);
+      #endif
+      colour.rgb*=1.-vec3(.193,.254,.28)*shade;
     }
     gl_FragColor=colour;
   }`;
 
-export function studioLight(renderer: WebGLRenderer, lens: OrthographicCamera) {
+export function studioLight(renderer: WebGLRenderer, lens: OrthographicCamera, fine=false, head?:Object3D) {
   const target = new WebGLRenderTarget(1,1,{
     samples:Math.min(renderer.capabilities.maxSamples,4),
     depthTexture:new DepthTexture(1,1), stencilBuffer:false,
@@ -62,12 +77,15 @@ export function studioLight(renderer: WebGLRenderer, lens: OrthographicCamera) {
   const pixel = new Vector2();
   const stage = new Scene();
   const camera = new OrthographicCamera(-1,1,1,-1,0,2);
+  const clipToHead = new Matrix4();
   const material = new ShaderMaterial({
+    defines:head?{LONG_NAPE:1}:{},
     blending:NoBlending, depthWrite:false, depthTest:false,
     uniforms:{
       subject:{value:target.texture},depths:{value:target.depthTexture},
+      clipToHead:{value:clipToHead},
       pixel:{value:pixel},depthRange:{value:lens.far-lens.near},
-      scale:{value:1},radius:{value:.86},
+      scale:{value:1},radius:{value:.86},fine:{value:Number(fine)},
     },
     vertexShader:`varying vec2 vUv;
       void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`,
@@ -79,13 +97,16 @@ export function studioLight(renderer: WebGLRenderer, lens: OrthographicCamera) {
   function resize() {
     renderer.getDrawingBufferSize(pixel);
     target.setSize(pixel.x,pixel.y);
-    material.uniforms.radius.value = Math.min(1.72,.21+pixel.y*.00113);
+    material.uniforms.radius.value = fine ? Math.min(.714,.19+pixel.y*.00035) : Math.min(1.72,.21+pixel.y*.00113);
     pixel.set(1/pixel.x,1/pixel.y);
   }
   function draw(scene: Scene) {
     material.uniforms.scale.value = target.height*lens.zoom/(lens.top-lens.bottom);
     renderer.setRenderTarget(target);
     renderer.render(scene,lens);
+    // The offscreen draw has updated both world matrices for this frame.
+    if (head) clipToHead.copy(head.matrixWorld).invert()
+      .multiply(lens.matrixWorld).multiply(lens.projectionMatrixInverse);
     renderer.setRenderTarget(null);
     renderer.render(stage,camera);
   }

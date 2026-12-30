@@ -1,11 +1,16 @@
 import {
-  Color, Matrix3, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, ShaderMaterial, Vector3,
+  Color, InstancedBufferGeometry, Matrix3, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, ShaderMaterial, Vector3,
 } from 'three';
+import { facialFeatures } from './breed';
 import { createCat } from './rig';
 import { createStage, type Frame } from './stage';
 import { createRaster, stride, type Lens } from './raster';
 import { body, portrait } from './softwarePaint';
+import { softwareRagdoll } from './softwareRagdoll';
 import { ramp } from './surface';
+import { createStudioSoftware } from '../companions/studio/software';
+import { tutu } from '../companions/studio/tutu';
+import type { HouseModel } from '../companions/types';
 
 type Cat = ReturnType<typeof createCat>;
 type Raster = ReturnType<typeof createRaster>;
@@ -20,13 +25,15 @@ function prepare(mesh: Mesh, cat: Cat) {
   const pigment = new Float32Array(position.count * 3);
   const uniforms = material instanceof ShaderMaterial ? material.uniforms : {};
   const fibers: Uint8Array | null = uniforms.flock?.value.image.data ?? null;
-  const lens: Lens | null = lid ? { gaze: uniforms.gaze.value, blink: 0 } : null;
+  const lens: Lens | null = lid ? { gaze: uniforms.gaze.value, blink: 0, model:cat.model, side:uniforms.side?.value } : null;
   const flat = material instanceof MeshBasicMaterial;
   const opacity = flat ? material.opacity : 1;
   const base = flat || material instanceof MeshStandardMaterial
     ? material.color.clone().convertLinearToSRGB() : new Color(1,1,1);
   const head = name === 'cheeks';
-  const ear = name === 'fold';
+  const longhair=head && cat.model==='ragdoll' && !!cat.root.getObjectByName('ruff');
+  const ear = name === 'fold' || name.startsWith('drop-') || name.startsWith('pinna-');
+  const design=facialFeatures(cat.model);
   const socket = head ? new Float32Array(position.count) : null;
   const dynamic = name === 'sculpt';
   const matrix = new Matrix4(), normals = new Matrix3();
@@ -37,7 +44,14 @@ function prepare(mesh: Mesh, cat: Cat) {
   } : null;
   let revision = -1;
   for (let i=0; i<position.count && !dynamic; ++i) {
-    if (socket) {
+    if (socket && (design || cat.model==='pudding')) {
+      const [spacing,level,rx,ry,lift]=design?.eye??[79,179,35,33.5,0];
+      const dx=(Math.abs(position.getX(i)*170)-spacing)/rx;
+      const dy=(position.getY(i)*170+level-166-dx*lift)/ry;
+      const r=Math.hypot(dx,dy);
+      socket[i]=(.241+.293*ramp(-.69,.81,dy))*(1-ramp(.926,1.482,r))*ramp(54,86,position.getZ(i)*170);
+      pigment[3*i]=color.getX(i);pigment[3*i+1]=color.getY(i);pigment[3*i+2]=color.getZ(i);
+    } else if (socket) {
       socket[i] = portrait(pigment, i*3, position.getX(i), position.getY(i), position.getZ(i), color.getX(i));
     } else if (color) {
       pigment[i*3]=color.getX(i); pigment[i*3+1]=color.getY(i); pigment[i*3+2]=color.getZ(i);
@@ -52,7 +66,9 @@ function prepare(mesh: Mesh, cat: Cat) {
     if (joints && geometry.index!.version !== revision) {
       joints.seated = uniforms.seated.value;
       for (let i=0; i<count; ++i) {
-        body(pigment,3*i,position.getX(i),position.getY(i),position.getZ(i),joints);
+        if(design || cat.model==='pudding') {
+          pigment[3*i]=color.getX(i);pigment[3*i+1]=color.getY(i);pigment[3*i+2]=color.getZ(i);
+        } else body(pigment,3*i,position.getX(i),position.getY(i),position.getZ(i),joints);
       }
       revision = geometry.index!.version;
     }
@@ -71,7 +87,17 @@ function prepare(mesh: Mesh, cat: Cat) {
         points[j+4] = uv.getY(i);
         continue;
       }
-      const r = pigment[p], g = pigment[p+1], b = pigment[p+2];
+      let r = pigment[p], g = pigment[p+1], b = pigment[p+2];
+      if (fibers && cat.model==='cloud') {
+        const v=.26*r+.6*g+.14*b;
+        const band=1-ramp(.55,.89,v), shade=.248*(v-.26),tip=.288*(v-.79);
+        const blaze=head?(1-ramp(.01,.571,Math.abs(x)*170/113-.22*ramp(-.1,.7,-y*1.7)))*ramp(76,125,z*170)*.71:0;
+        const lining=ear?ramp(.266,.441,r-b)*.62:0;
+        const smoke=band*(1-blaze-lining),pearl=1-blaze-lining-smoke;
+        r=(.435+shade)*smoke+(.881+tip)*pearl+.988*blaze+.823*lining;
+        g=(.499+shade)*smoke+(.909+tip)*pearl+.99*blaze+.587*lining;
+        b=(.619+shade)*smoke+(.969+tip)*pearl+blaze+.659*lining;
+      }
       let key=1, light=1, sheen=0;
       if (!flat) {
         const a=normal.getX(i), h=normal.getY(i), c=normal.getZ(i);
@@ -87,6 +113,14 @@ function prepare(mesh: Mesh, cat: Cat) {
           if (socket) {
             light *= 1-socket[i]*(1-.93*uniforms.blink.value);
             key = Math.max(key,(1-ramp(-.85,-.552,y))*.52);
+            if(longhair) {
+              // Fade the base coat into the pale nape and the reflected
+              // light on the chin, underneath the translucent locks.
+              const nape=ramp(.115,.34,-y)*(1-ramp(.17,.54,z));
+              r+=.124*nape;g+=.169*nape;b+=.189*nape;
+              const chin=ramp(.412,.588,-y)*ramp(.28,.54,z)*ramp(.61,.891,r);
+              key=Math.max(key,.735*chin,.752*nape);
+            }
             key = Math.max(key,ramp(.2,.49,z)*ramp(-.012,.14,y)*.835*(1-velvet));
           }
           // Anchor the nap to the surface, not to the display or the camera.
@@ -106,17 +140,23 @@ function prepare(mesh: Mesh, cat: Cat) {
   return { render, transparent: opacity < 1 };
 }
 
-export function createSoftwareView(canvas: HTMLCanvasElement, small: boolean) {
+export function createSoftwareView(canvas: HTMLCanvasElement, small: boolean, model:HouseModel='suki') {
+  if(model==='tutu')return createStudioSoftware(canvas,small,tutu);
   // Keep the CPU rasterizer's output in a readable backing store. With the
   // default accelerated canvas, virtual macOS 27 accepts putImageData but
   // loses the pixels when WebKit composites or snapshots the page.
   const context = canvas.getContext('2d', { alpha: true, willReadFrequently: true });
   if (!context) throw new Error('No drawing surface');
-  const cat = createCat(small,false);
+  // Both windows use the same local guides. The cursor keeps its compact
+  // skin and softwareRagdoll halves the strokes on its 256px backing store.
+  const longhair=model==='ragdoll';
+  const cat = createCat(small,false,model,longhair?36:0);
+  const locks=longhair?softwareRagdoll(cat.root):null;
   const stage = createStage(cat);
   const parts: ReturnType<typeof prepare>[] = [];
   cat.root.traverse(obj => {
-    if (obj instanceof Mesh && obj.name!=='nap') parts.push(prepare(obj,cat));
+    if (obj instanceof Mesh && obj.name!=='nap' && !(obj.geometry instanceof InstancedBufferGeometry))
+      parts.push(prepare(obj,cat));
   });
   parts.sort((a,b) => Number(a.transparent)-Number(b.transparent));
   const contact = new Vector3();
@@ -146,7 +186,11 @@ export function createSoftwareView(canvas: HTMLCanvasElement, small: boolean) {
       raster.shadow(cx+scale*contact.x,cy-scale*contact.y,.54*scale,.053*scale,
         paw===cat.tail ? 1.35-paw.position.y*2.82 : .819-paw.position.y*2.22);
     }
-    for (const part of parts) part.render(raster,camera,scale,cx,cy);
+    locks?.contact(raster,camera,scale,cx,cy);
+    let i=0;
+    for(;i<parts.length && !parts[i].transparent;i++)parts[i].render(raster,camera,scale,cx,cy);
+    locks?.render(raster,camera,scale,cx,cy);
+    for(;i<parts.length;i++)parts[i].render(raster,camera,scale,cx,cy);
     raster.present();
   }
   return { resize, draw, dispose: cat.dispose };

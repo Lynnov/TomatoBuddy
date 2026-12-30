@@ -5,7 +5,26 @@ import {
 import { createStage, type Frame } from './stage';
 export type { Frame } from './stage';
 import { createCat } from './rig';
+import { createStudioView } from '../companions/studio/scene';
+import { tutu } from '../companions/studio/tutu';
+import type { HouseModel } from '../companions/types';
+import { isBreed } from './breed';
 import { studioLight } from './studioLight';
+
+// Keep the longhair silhouette at cursor scale and on software WebGL
+// without paying for the full guard coat. Software drivers also use the
+// compact skin, leaving more of the frame budget for the moving locks.
+export function createWebGLCat(small:boolean,software:boolean,model:Exclude<HouseModel,'tutu'>) {
+  const compact=small || (software && model==='ragdoll');
+  const stride=model==='ragdoll' && compact ? (software?24:6) : 0;
+  const cat=createCat(compact,!small && !software,model,stride);
+  // The skin already carries the short nap. Skip the two extra
+  // full-surface passes on this software path, retaining the locks.
+  if(software && model==='ragdoll')cat.root.traverse(part=>{
+    if(part.name==='nap')part.visible=false;
+  });
+  return cat;
+}
 
 function groundShadow() {
   const data = new Uint8Array(64 * 64 * 4);
@@ -25,7 +44,8 @@ function groundShadow() {
   return plane;
 }
 
-export function createView(canvas: HTMLCanvasElement, small: boolean) {
+export function createView(canvas: HTMLCanvasElement, small: boolean, model:HouseModel='suki') {
+  if(model==='tutu')return createStudioView(canvas,small,tutu);
   const options: WebGLContextAttributes = { alpha: true, antialias: true, powerPreference: 'low-power' };
   // Some virtual Macs expose the WebGL 2 interface but immediately return a
   // lost context. Reject it before Three reads a null shader precision table.
@@ -36,14 +56,14 @@ export function createView(canvas: HTMLCanvasElement, small: boolean) {
   }
   const renderer = new WebGLRenderer({ canvas, context: gl, ...options });
   const scene = new Scene();
-  // A software WebGL path can spend more than a second instancing individual
-  // hairs. It still gets the groomed, layered coat used by the small window.
+  // A software WebGL path can spend more than a second instancing individual hairs.
   const info = gl.getExtension('WEBGL_debug_renderer_info');
   const driver = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
   const software = /swiftshader|llvmpipe|softpipe|software rasterizer|basic render driver/i.test(driver);
-  const cat = createCat(small,!small && !software);
+  const cat = createWebGLCat(small,software,model);
   const stage = createStage(cat);
-  const fill = !small && !software ? studioLight(renderer,stage.camera) : undefined;
+  const nape = model==='ragdoll' ? cat.root.getObjectByName('head') : undefined;
+  const fill = !small && !software ? studioLight(renderer,stage.camera,isBreed(model),nape) : undefined;
   let useFill = !!fill;
   let checkFrame = true;
   let shaderFailed = false;
@@ -53,9 +73,15 @@ export function createView(canvas: HTMLCanvasElement, small: boolean) {
   const contacts = [...cat.paws,cat.tail].map(paw => {
     const mark = new Mesh(shadow.geometry, shadow.material.clone());
     mark.rotation.x = -Math.PI / 2;
-    mark.scale.set(.262, .291, 1);
+    const foot = paw!==cat.tail;
+    const ragdollFoot = model==='ragdoll' && foot;
+    const offset = isBreed(model) && foot ? (ragdollFoot ? .183 : .086) : 0;
+    // Tucked hind toes sit partly inside the haunch shadow.
+    const strength = ragdollFoot ? (paw.name.startsWith('hind-') ? .62 : 1.08) : 1;
+    if (ragdollFoot) mark.scale.set(.216,.29,1);
+    else mark.scale.set(.262,.291,1);
     cat.root.add(mark);
-    return { paw, mark };
+    return { paw, mark, offset, strength };
   });
   function light(x: number, y: number, z: number, color: number, strength: number) {
     const lamp = new DirectionalLight(color, strength);
@@ -111,10 +137,11 @@ export function createView(canvas: HTMLCanvasElement, small: boolean) {
     stage.draw(frame, t, blend);
     seat.position.set(cat.haunch.x,.001,cat.haunch.z);
     seat.material.opacity = Math.min(.866,Math.max(0,(1.15-cat.haunch.y)*2));
-    for (const { paw, mark } of contacts) {
-      mark.position.set(paw.position.x, .001, paw.position.z);
-      mark.material.opacity = Math.max(0, 1.246 - paw.position.y * 2.9);
-      if (paw === cat.tail) mark.material.opacity = Math.max(0, 1.84-paw.position.y*3.16);
+    for (const { paw, mark, offset, strength } of contacts) {
+      mark.position.set(paw.position.x+offset*Math.sin(paw.rotation.y), .001, paw.position.z+offset);
+      mark.material.opacity = paw === cat.tail
+        ? Math.max(0, 1.84-paw.position.y*3.16)
+        : strength * Math.max(0, 1.246 - paw.position.y * 2.9);
     }
     if (useFill && fill) {
       fill.draw(scene);
@@ -127,11 +154,10 @@ export function createView(canvas: HTMLCanvasElement, small: boolean) {
     checkFrame = false;
   }
   function dispose() {
+    // The rig owns the seat and contacts, including their shared plane
+    // geometry. Only the original material and texture live outside it.
     cat.dispose();
     fill?.dispose();
-    contacts.forEach(({ mark }) => mark.material.dispose());
-    seat.material.dispose();
-    shadow.geometry.dispose();
     shadow.material.map?.dispose();
     shadow.material.dispose();
     renderer.dispose();

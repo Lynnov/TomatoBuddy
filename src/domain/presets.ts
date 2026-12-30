@@ -6,8 +6,9 @@ export const PRESETS: Record<Exclude<PresetKey, 'custom'>, { label: string; focu
   deep: { label: '深度专注', focusMinutes: 50, breakMinutes: 10 },
 };
 
+export const miniCursorSize = 56;
 export const cursorSizes = [
-  { size: 56, label: '迷你' },
+  { size: miniCursorSize, label: '迷你' },
   { size: 80, label: '小号' },
 ] as const;
 

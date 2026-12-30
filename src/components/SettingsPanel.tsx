@@ -2,6 +2,7 @@ import { cursorSizes, PRESETS } from '../domain/presets';
 import { clampMinutes } from '../domain/time';
 import type { PresetKey, UserSettings } from '../domain/types';
 import { desktopCursor } from '../services/cursor';
+import { usePet } from '../companions/active';
 
 interface SettingsPanelProps {
   settings: UserSettings;
@@ -17,6 +18,7 @@ const toggles = [
 ] as const;
 
 export function SettingsPanel({ settings, onChange }: SettingsPanelProps) {
+  const follower=usePet().id==='suki' ? '跟随猫' : '跟随伙伴';
   function applyPreset(preset: PresetKey) {
     if (preset === 'custom') {
       onChange({ ...settings, preset });
@@ -65,24 +67,21 @@ export function SettingsPanel({ settings, onChange }: SettingsPanelProps) {
         <label className="toggle-row" key={key}>
           <input type="checkbox" checked={settings[key]}
             onChange={event => onChange({ ...settings, [key]: event.target.checked })} />
-          {label}
+          {key==='hideCursorOnFocus' ? '专注时隐藏'+follower : label}
         </label>
       ))}
       <div className="size-row">
-        <span id="cursor-size-label">跟随猫大小</span>
-        <div role="group" aria-labelledby="cursor-size-label">
+        <span id="cursor-size-label">{follower}大小</span>
+        <div role="group" aria-labelledby="cursor-size-label" aria-describedby="cursor-size-note">
           {cursorSizes.map(({ size, label }) => (
             <button key={size} type="button" aria-pressed={settings.cursorSize === size}
               onClick={() => onChange({ ...settings, cursorSize: size })}>{label}</button>
           ))}
         </div>
       </div>
-      <p className="settings-note">
-        {desktopCursor ? (
-          <>在计时页开启鼠标跟随，可选迷你或小号。<br />鼠标位置和按键状态仅在本机即时使用。</>
-        ) : (
-          <>迷你和小号都能在本页跟随鼠标。<br />Windows 和 Mac 桌面版支持跨应用跟随。</>
-        )}
+      <p className="settings-note" id="cursor-size-note">
+        {settings.hideCursorOnFocus ? '专注时隐藏'+follower : '专注时自动切到迷你'}，暂停或结束后恢复所选大小。<br />
+        {desktopCursor ? '鼠标位置和按键状态仅在本机即时使用。' : '网页仅在本页跟随，桌面版支持跨应用跟随。'}
       </p>
     </section>
   );

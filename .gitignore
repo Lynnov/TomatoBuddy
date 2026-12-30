@@ -7,3 +7,6 @@ src-tauri/gen/
 .env
 .env.*
 .claude/settings.local.json
+
+# Personal companion archives contain the six source views.
+*.buddy

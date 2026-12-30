@@ -74,7 +74,7 @@ function skull(small: boolean) {
 }
 
 // A tapered curve, including a fine disappearing tip rather than a blunt tube.
-function stroke(parent: Group, points: Vector3[], radius: number, material: MeshBasicMaterial, whisker = false) {
+export function stroke(parent: Group | Mesh, points: Vector3[], radius: number, material: MeshBasicMaterial, whisker = false) {
   const path = new CatmullRomCurve3(points);
   const steps = whisker ? 24 : 14, sides = 6;
   const geo = new TubeGeometry(path, steps, radius/170, sides, false);
@@ -153,7 +153,7 @@ export function createHead(coat: ReturnType<typeof createCoat>, small: boolean) 
   face.name = 'cheeks';
   head.add(face);
   const ears = foldedEars(head,coat.ear,small);
-  const eyes = createEyes(head,frontAt,coat.face,small);
+  const eyes = createEyes(head,frontAt,coat.face,small,coat.model);
   muzzle(head,small);
   function expression(t: number, close: boolean, lookX: number, lookY: number) {
     ears(t,close);

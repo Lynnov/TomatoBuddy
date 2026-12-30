@@ -37,6 +37,7 @@ button:focus-visible, [role="slider"]:focus-visible, input:focus-visible, select
 .app-shell {
   min-height: 100dvh;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: 24px 12px;
 }

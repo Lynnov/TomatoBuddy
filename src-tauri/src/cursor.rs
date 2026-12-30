@@ -59,7 +59,7 @@ pub async fn set_cursor_buddy(
             "cursor",
             WebviewUrl::App("index.html?cursor".into()),
         )
-        .title("TomatoBuddy · 寿喜")
+        .title("TomatoBuddy · 跟随伙伴")
         .inner_size(side, side)
         .resizable(false)
         .decorations(false)
@@ -72,7 +72,15 @@ pub async fn set_cursor_buddy(
         .visible(false);
         #[cfg(target_os = "macos")]
         let builder = builder.visible_on_all_workspaces(true);
-        builder.build().map_err(|e| e.to_string())?;
+        let _created = builder.build().map_err(|e| e.to_string())?;
+        // Win32 may clamp the initial client width to its default window
+        // minimum. Size the hidden surface before the first pointer sample
+        // (which can be delayed while the input desktop is unavailable).
+        #[cfg(windows)]
+        if let Err(error) = _created.set_size(LogicalSize::new(side, side)) {
+            let _ = _created.destroy();
+            return Err(error.to_string());
+        }
     }
     Ok(())
 }

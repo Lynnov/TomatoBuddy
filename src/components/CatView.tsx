@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { ActiveCompanion } from '../companions/active';
+import type { StudioFrame } from '../companions/studio/body';
 import type { Frame } from '../cat/scene';
 import { cursorRenderSide } from '../domain/presets';
 
@@ -18,20 +20,36 @@ function initialRenderer(): Selection {
   return 'webgl2';
 }
 
-interface CatViewProps extends Frame {
+interface CatViewProps extends StudioFrame {
   small?: boolean;
   trackEyes?: boolean;
   motion?: RefObject<Frame>;
+  suspended?: RefObject<boolean>;
   fallback: ReactNode;
+  onPresented?: (ok:boolean)=>void;
+  referenceView?: boolean;
 }
 
-export function CatView({ pose, yaw, motion, small = false, trackEyes, fallback }: CatViewProps) {
+export function CatView(props: CatViewProps) {
+  const active = useContext(ActiveCompanion);
+  return <Surface key={active?.pet.id ?? 'suki'} {...props}/>;
+}
+
+function Surface({ pose, yaw, pitch, detail, reference, motion, suspended, small = false, trackEyes, fallback, onPresented, referenceView }: CatViewProps) {
+  const active = useContext(ActiveCompanion);
+  const asset = active?.asset;
+  const species = active?.pet.species;
   const canvas = useRef<HTMLCanvasElement>(null);
-  const ownFrame = useRef<Frame>({ pose, yaw });
+  const ownFrame = useRef<StudioFrame>({ pose, yaw, pitch, detail, reference });
   const frame = motion ?? ownFrame;
   const [selection, setRenderer] = useState<Selection>(initialRenderer);
   const renderer = selection === 'preview' ? 'cpu' : selection;
-  useEffect(() => { Object.assign(ownFrame.current, { pose, yaw }); }, [pose, yaw]);
+  const presented=useRef(onPresented);
+  useEffect(() => {
+    Object.assign(ownFrame.current, { pose, yaw, pitch, detail, reference });
+    presented.current=onPresented;
+    if(renderer==='portrait') onPresented?.(false);
+  }, [pose, yaw, pitch, detail, reference, onPresented, renderer]);
 
   useEffect(() => {
     if (selection !== 'preview') return;
@@ -62,7 +80,20 @@ export function CatView({ pose, yaw, motion, small = false, trackEyes, fallback 
       if (!cancelled) setRenderer(renderer === 'webgl2' ? withoutWebGL() : 'portrait');
     };
     element.addEventListener('webglcontextlost', loseContext);
-    const load = renderer === 'webgl2'
+    const load = active && 'model' in active
+      ? renderer === 'webgl2'
+        ? import('../cat/scene').then(m => (c:HTMLCanvasElement, small:boolean) => m.createView(c,small,active.model))
+        : import('../cat/software').then(m => (c:HTMLCanvasElement, small:boolean) => m.createSoftwareView(c,small,active.model))
+      : asset && 'study' in asset
+      ? renderer === 'webgl2'
+        ? import('../companions/studio/scene').then(m => (c:HTMLCanvasElement, small:boolean) =>
+            m.createStudioView(c,small,asset.study))
+        : import('../companions/studio/software').then(m => (c:HTMLCanvasElement, small:boolean) =>
+            m.createStudioSoftware(c,small,asset.study))
+      : active
+      ? import('../companions/photoScene').then(m => (c:HTMLCanvasElement, small:boolean) =>
+          m.createPhotoView(c, small, active, renderer==='cpu'))
+      : renderer === 'webgl2'
       ? import('../cat/scene').then(m => m.createView)
       : import('../cat/software').then(m => m.createSoftwareView);
     void load.then(createView => {
@@ -106,18 +137,27 @@ export function CatView({ pose, yaw, motion, small = false, trackEyes, fallback 
       let previous = '';
       function tick(now: number) {
         if (cancelled) return;
-        const current = frame.current;
+        // The follower can be deliberately hidden in an otherwise visible
+        // document. Retain its context, but skip animation and rasterization.
+        if (suspended?.current) {
+          last=0;
+          id=window.requestAnimationFrame(tick);
+          return;
+        }
+        const current:StudioFrame = frame.current;
         const still = current.pose === 'sit' || current.pose === 'sleep';
         const interval = 1000 / (renderer === 'cpu' ? (still ? 12 : 24) : (still ? 15 : 30));
-        const key = current.pose + (motion && !reduced.matches ? '' : current.yaw);
-        if (!last || key !== previous || (!reduced.matches && now - last >= interval - 1)) {
-          const blend = !last || reduced.matches ? 1 : 1 - Math.exp(-Math.max(8, now - last) / 72);
+        const key = current.pose + (motion && !reduced.matches ? '' : current.yaw) + ':' +
+          (current.pitch ?? 0) + ':' + Boolean(current.detail) + ':' + current.reference;
+        if (!last || key !== previous || (!referenceView && !reduced.matches && now - last >= interval - 1)) {
+          const blend = !last || reduced.matches || referenceView ? 1 : 1 - Math.exp(-Math.max(8, now - last) / 72);
           try {
             view.draw(current, reduced.matches ? .24 : now / 1000, blend);
           } catch {
             loseContext();
             return;
           }
+          if(!last || key!==previous) presented.current?.(true);
           previous = key;
           last = now;
         }
@@ -139,9 +179,12 @@ export function CatView({ pose, yaw, motion, small = false, trackEyes, fallback 
       element.removeEventListener('webglcontextlost', loseContext);
       release?.();
     };
-  }, [renderer, frame, small, trackEyes]);
+  }, [renderer, frame, suspended, small, trackEyes, asset, species, referenceView]);
 
   // WebGL and 2D contexts are exclusive for the lifetime of a canvas.
-  return renderer === 'portrait' ? <>{fallback}</> :
-    <canvas key={renderer} className="cat-model" aria-hidden="true" ref={canvas} data-renderer={renderer} data-pose={pose} />;
+  if (renderer === 'portrait' && referenceView) return null;
+  if (renderer === 'portrait') return asset
+    ? <img className="cat-model pet-cutout" alt="" src={asset.avatar} /> : <>{fallback}</>;
+  return <canvas key={renderer + (active ? ':' + active.pet.id : '')} className="cat-model" aria-hidden="true" ref={canvas}
+    data-renderer={renderer} data-pose={pose} data-companion={active?.pet.id ?? 'suki'} />;
 }

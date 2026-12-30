@@ -3,6 +3,8 @@ import type { TimerMode } from '../domain/types';
 import { SukiyakiCatSvg } from './SukiyakiCatSvg';
 import { CatView } from './CatView';
 import { timerPose } from '../cat/actions';
+import { portraitYaw } from '../companions/types';
+import { usePet } from '../companions/active';
 
 interface PixelCatProps {
   mode: TimerMode;
@@ -27,15 +29,16 @@ const Portrait = memo(function Portrait() {
 });
 
 export function PixelCat({ mode, message, onPet }: PixelCatProps) {
+  const pet=usePet();
   return (
     <button
       type="button"
       className={`pixel-cat pixel-cat-${mode}`}
       data-petted={Boolean(message)}
       onClick={onPet}
-      aria-label="摸摸猫猫"
+      aria-label={pet.id==='suki' ? '摸摸猫猫' : '摸摸'+pet.name}
     >
-      <CatView pose={message ? 'pet' : timerPose(mode)} yaw={mode === 'breakComplete' ? -0.95 : -0.19}
+      <CatView pose={message ? 'pet' : timerPose(mode)} yaw={mode === 'breakComplete' ? -0.95 : portraitYaw(pet.id,-.19)}
         trackEyes fallback={<Portrait />} />
       {message && <span role="status" className="cat-bubble">{message}</span>}
       {(message || mode === 'focusComplete') && <span className="pet-heart" aria-hidden="true" />}

@@ -1,5 +1,6 @@
 import { formatDuration } from '../domain/time';
 import type { TimerMode } from '../domain/types';
+import { usePet } from '../companions/active';
 
 const labels: Record<TimerMode, string> = {
   idle: '猫猫已经坐好',
@@ -17,9 +18,12 @@ interface TimerDisplayProps {
 }
 
 export function TimerDisplay({ mode, remainingSeconds, durationSeconds }: TimerDisplayProps) {
+  const pet=usePet();
+  const label=pet.id==='suki' ? labels[mode] :
+    mode==='idle' ? pet.name+'在等你' : mode==='break' ? '和'+pet.name+'一起休息' : labels[mode];
   return (
     <section className="timer-display" aria-label="计时状态">
-      <p className="timer-mode" role="status">{labels[mode]}</p>
+      <p className="timer-mode" role="status">{label}</p>
       <p className="timer-time">{formatDuration(remainingSeconds)}</p>
       <progress aria-label="本轮进度" value={durationSeconds - remainingSeconds} max={durationSeconds} />
     </section>

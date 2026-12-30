@@ -1,4 +1,7 @@
 import { DoubleSide, Group, InstancedMesh, Mesh, ShaderMaterial, Vector3 } from 'three';
+import type { HouseModel } from '../companions/types';
+import { coatDefines, facialFeatures } from './breed';
+import { companionLight } from './breedFur';
 import { bib } from './bib';
 import { fibers, groomFragment, groomVertex } from './groom';
 import { guardHairs, guardVertex } from './guard';
@@ -74,6 +77,12 @@ const vertexShader = `
       height = (float(gl_InstanceID)+1.)/float(DEPTHS);
     #endif
     vec3 tip = position + brush * (height/170.);
+    #if defined(RAGDOLL) && defined(PORTRAIT) && defined(FUZZ)
+      tip=brushFloor(tip);
+    #endif
+    #if defined(BREED) && (defined(TAIL) || defined(TORSO))
+      tip.y=max(tip.y,0.);
+    #endif
     gl_Position = projectionMatrix * modelViewMatrix * vec4(tip,1.);
   }`;
 
@@ -85,6 +94,10 @@ const fragmentShader = `
   #endif
   ${groomFragment}
   #ifdef PORTRAIT
+    #ifdef BREED
+      uniform vec4 orbit;
+      uniform float tilt;
+    #endif
     ${portrait}
   #elif defined(TORSO)
     ${bib}
@@ -104,12 +117,61 @@ const fragmentShader = `
     float rim = pow(1.-clamp(N.z,0.,1.),2.25);
     float top = clamp(.56+.56*N.y,0.,1.);
     vec3 paint = coat;
-    #ifdef PORTRAIT
+    #ifdef BREED
+      #ifdef PORTRAIT
+        vec2 d=(vec2(abs(point.x),166.-point.y)-orbit.xy)/orbit.zw;
+        d.y+=tilt*d.x/orbit.w;
+        d.y-=d.x*d.x*(d.x>0.?-.046:.291);
+        float eyeShadow=(1.-smoothstep(1.,1.32,length(d)))*smoothstep(45.,85.,point.z);
+        float arch=smoothstep(-.317,.33,-d.y);
+        float ring=(1.-smoothstep(1.024,1.166,length(d)))*smoothstep(42.,84.,point.z);
+        vec3 umber=vec3(.133,.073,.054);
+        float brow=arch*ring;
+        float corner=smoothstep(.891,1.039,d.x)*(1.-smoothstep(1.07,1.327,d.x))*
+          exp(-93.*pow(abs(d.y+.096-.306*(d.x-1.)),2.))*smoothstep(42.,75.,point.z);
+        float lash=max(.749*corner,(.097+.143*arch)*eyeShadow+.579*brow);
+        #ifdef RAGDOLL
+          // Reduce the specular grain where the fine pile meets the eyelids.
+          nap*=1.-.87*eyeShadow;
+          lash=max(lash,arch*.38*eyeShadow);
+        #endif
+        paint=mix(paint,umber,lash*(1.-.922*blink));
+      #endif
+    #elif defined(PUDDING)
+      // The puppy has its own per-vertex saddle and mask. Only the eye
+      // socket shadow moves as the lids come down.
+      #ifdef PORTRAIT
+        vec2 d=vec2(abs(point.x)-79.,point.y+13.)/vec2(35.,33.5);
+        float socketShade=(1.-smoothstep(.926,1.482,length(d)))*smoothstep(54.,86.,point.z);
+        paint*=1.-(.241+.293*smoothstep(-.69,.81,d.y))*socketShade*(1.-.917*blink);
+      #endif
+    #elif defined(PORTRAIT)
       paint *= markings(point,nap);
     #elif defined(TORSO)
       paint *= coatPattern(point/170.,normalAtRoot,nap);
     #endif
 
+    #ifdef CLOUD
+      // Retain the slate eye stripes, pearl forehead and broken tail
+      // rings of the six local sample views on the articulated surface.
+      float value=dot(paint,vec3(.26,.60,.14));
+      float band=1.-smoothstep(.55,.89,value);
+      vec3 smoke=vec3(.435,.499,.619)+.248*(value-.26);
+      vec3 pearl=vec3(.881,.909,.969)+.288*(value-.79);
+      paint=mix(pearl,smoke,band);
+      #ifdef PORTRAIT
+        float blaze=1.-smoothstep(.01,.571,abs(point.x)/113.-.22*smoothstep(-.1,.7,-point.y/100.));
+        paint=mix(paint,vec3(.988,.99,1.),blaze*smoothstep(76.,125.,point.z)*.71);
+        vec2 d=vec2(abs(point.x)-67.,point.y+13.)/vec2(35.,33.5);
+        float socketShade=(1.-smoothstep(.89,1.36,length(d)))*smoothstep(54.,86.,point.z);
+        paint*=1.-(.153+.259*smoothstep(-.7,.94,d.y))*socketShade*(1.-.916*blink);
+      #elif defined(EAR)
+        paint=mix(paint,vec3(.823,.587,.659),smoothstep(.266,.441,coat.r-coat.b)*.62);
+      #endif
+    #endif
+    #ifdef BREED
+      ${companionLight}
+    #else
     // The shorter, shaded undercoat shows through the combed guard hairs.
     float light = dot(N,normalize(vec3(-.342,.754,.646)));
     float key = smoothstep(-.94,1.,light);
@@ -142,7 +204,28 @@ const fragmentShader = `
     #elif defined(PORTRAIT)
       contrast += .024*(1.-smoothstep(.83,.948,paint.r));
     #endif
+    #if defined(CLOUD) || defined(PUDDING)
+      contrast += .029+.023*velvet;
+    #endif
     col += (nap*contrast + .026*strand.y)*(.554+.446*density);
+    #if defined(CLOUD) || defined(PUDDING)
+      // Fill the shadow side and pick out the tips against the desktop.
+      float edgeLight=pow(1.-clamp(N.z,0.,1.),1.87)*smoothstep(-.71,.14,N.y);
+      vec3 edging=mix(vec3(.584,.704,1.),vec3(1.,.893,.761),smoothstep(-.55,.48,-N.x));
+      col=col*.952+edgeLight*edging*(.124+.219*top)*(.497+.503*velvet);
+      col+=paint*vec3(.061,.084,.102)*(1.-key);
+      col+=vec3(.064,.077,.096)*velvet*(.28+.72*key);
+      #ifdef PORTRAIT
+        col-=vec3(.041,.037,.034)*smoothstep(.54,.97,N.y)*(1.-rim);
+      #endif
+      #ifdef TORSO
+        float baseShade=1.-smoothstep(.02,.28,point.y/170.);
+        col*=1.-.077*baseShade;
+      #endif
+      #ifdef GUARD
+        col+=edging*edgeLight*(.086+.235*height);
+      #endif
+    #endif
     #if defined(GUARD)
       float lit = (variation.z-.506)*(.193-.101*paint.r);
       col += vec3(1.,.943,.879)*(lit+.032*height);
@@ -159,12 +242,17 @@ const fragmentShader = `
     #else
       gl_FragColor = vec4(col,1.);
     #endif
+    #endif
   }`;
 
-export function createCoat(small: boolean, individualHairs: boolean) {
+export function createCoat(small: boolean, individualHairs: boolean, model:HouseModel='suki') {
   const flock = fibers();
+  const style=facialFeatures(model);
   const material = (defines: Record<string, number>) => new ShaderMaterial({
-    uniforms: { flock: { value: flock } }, defines,
+    uniforms: { flock: { value: flock }, ...(style && defines.PORTRAIT?{
+      orbit:{value:style.eye.slice(0,4)},tilt:{value:style.eye[4]},
+    }:{}) },
+    defines:{...defines,...coatDefines(model)},
     vertexShader, fragmentShader, vertexColors: true, side: DoubleSide,
   });
   const torso = material({ TORSO: 1 });
@@ -174,7 +262,7 @@ export function createCoat(small: boolean, individualHairs: boolean) {
     torso.uniforms.seated = seated;
   }
   function addFuzz(root: Group) {
-    const depths = small ? 2 : individualHairs ? 5 : 3;
+    const depths = small ? 2 : individualHairs ? (model==='ragdoll'?8:5) : 3;
     const layers = new Map<ShaderMaterial,ShaderMaterial>();
     const hairs = new Map<ShaderMaterial,ShaderMaterial>();
     const updates: { body: boolean; update: (n:number)=>void }[] = [];
@@ -200,7 +288,7 @@ export function createCoat(small: boolean, individualHairs: boolean) {
         hairs.set(mesh.material,new ShaderMaterial({
           vertexShader: guardVertex, fragmentShader, vertexColors:true,
           transparent:true, depthWrite:false, side:DoubleSide, forceSinglePass:true,
-          defines: {...mesh.material.defines, GUARD:1, PER_ROOT:mesh.name==='tail'?7:5},
+          defines: {...mesh.material.defines, GUARD:1, PER_ROOT:style?(mesh.name==='tail'?(model==='ragdoll'?8:14):9):mesh.name==='tail'?7:5},
           uniforms:mesh.material.uniforms,
         }));
       }
@@ -212,7 +300,7 @@ export function createCoat(small: boolean, individualHairs: boolean) {
     };
   }
   return {
-    flock, torso, seated, bindJoints, addFuzz, ear: material({ EAR: 1 }),
+    model, flock, torso, seated, bindJoints, addFuzz, ear: material({ EAR: 1 }),
     tail: material({ TAIL: 1 }), face: material({ PORTRAIT: 1 }),
   };
 }

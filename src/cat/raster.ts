@@ -4,7 +4,9 @@ import { eye } from './softwarePaint';
 // A vertex in the orthographic lens needs no perspective divide. The lanes
 // hold screen XYZ, lit RGB (or cornea UV), object coordinates and a comb plane.
 export const stride = 10;
-export interface Lens { gaze: Vector2; blink: number }
+// A projected strand stores x, y, camera z, radius, opacity and RGB.
+export const fiberStride = 8;
+export interface Lens { gaze: Vector2; blink: number; side?:number; model?:import('../companions/types').HouseModel }
 
 export function createRaster(context: CanvasRenderingContext2D, width: number, height: number) {
   const image = context.createImageData(width, height);
@@ -66,6 +68,49 @@ export function createRaster(context: CanvasRenderingContext2D, width: number, h
     }
   }
 
+  // Long hairs would cover a large empty bounding box when viewed on
+  // a diagonal. Walk the major axis, blending only the covered pixels.
+  // Test the depth of the opaque model without blocking neighbouring hairs.
+  function fiber(knots: Float32Array, count: number) {
+    for(let j=0; j<(count-1)*fiberStride; j+=fiberStride) {
+      const k=j+fiberStride;
+      if(knots[j+4]<=0 && knots[k+4]<=0)continue;
+      const vertical=Math.abs(knots[k+1]-knots[j+1])>Math.abs(knots[k]-knots[j]);
+      const u=vertical?1:0, v=1-u;
+      const a=knots[j+u]<knots[k+u]?j:k, b=j+k-a;
+      const start=knots[a+u], end=knots[b+u];
+      const lo=Math.max(0,Math.ceil(start)), hi=Math.min(vertical?height:width,Math.ceil(end));
+      if(lo>=hi)continue;
+      const inv=1/(end-start), slope=(knots[b+v]-knots[a+v])*inv;
+      const widen=Math.sqrt(1+slope*slope);
+      const step=vertical?1:width, limit=vertical?width:height;
+      for(let i=lo;i<hi;i++) {
+        const t=(i-start)*inv, s=1-t, center=knots[a+v]+(i-start)*slope;
+        const z=s*knots[a+2]+t*knots[b+2];
+        const r=widen*(s*knots[a+3]+t*knots[b+3]);
+        const opacity=s*knots[a+4]+t*knots[b+4];
+        const first=Math.max(0,Math.ceil(center-r-.5)), last=Math.min(limit-1,Math.floor(center+r+.5));
+        const red=s*knots[a+5]+t*knots[b+5],green=s*knots[a+6]+t*knots[b+6],blue=s*knots[a+7]+t*knots[b+7];
+        let p=(vertical?i*width:i)+first*step;
+        for(let d=first;d<=last;d++,p+=step) {
+          if(depth[p]>z)continue;
+          const weight=opacity*Math.min(1,2*r,r+.5-Math.abs(d-center));
+          if(weight<=0)continue;
+          const off=p*4;
+          let q=weight;
+          if(rgba[off+3]!==255) {
+            const alpha=weight+(1-weight)*rgba[off+3]/255;
+            q/=alpha;
+            rgba[off+3]=alpha*255;
+          }
+          rgba[off]+=q*(red-rgba[off]);
+          rgba[off+1]+=q*(green-rgba[off+1]);
+          rgba[off+2]+=q*(blue-rgba[off+2]);
+        }
+      }
+    }
+  }
+
   function triangles(points: Float32Array, indices: ArrayLike<number>, count: number,
                      fibers: Uint8Array | null, lens: Lens | null) {
     for (let f = 0; f < count; f += 3) {
@@ -99,7 +144,7 @@ export function createRaster(context: CanvasRenderingContext2D, width: number, h
           const red = w*points[a+3]+u*points[b+3]+v*points[c+3];
           const green = w*points[a+4]+u*points[b+4]+v*points[c+4];
           if (lens) {
-            eye(rgba,k,red,green,lens.gaze,lens.blink);
+            eye(rgba,k,red,green,lens.gaze,lens.blink,lens.model,lens.side);
           } else {
             let nap = 0;
             if (fibers) {
@@ -145,5 +190,5 @@ export function createRaster(context: CanvasRenderingContext2D, width: number, h
     }
     context.putImageData(image,0,0);
   }
-  return { clear, shadow, stroke, triangles, present };
+  return { clear, shadow, stroke, fiber, triangles, present };
 }

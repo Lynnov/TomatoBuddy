@@ -75,6 +75,23 @@ let script = #"""
     log("getContext",stamp(),!!gl)
     if(!gl || gl.isContextLost() || !gl.getContextAttributes()) return gl
     active = gl
+    // With reduced motion, the only WebGL draw may happen synchronously
+    // before the first animation frame. Observe the app's own pixel check.
+    const read = gl.readPixels
+    gl.readPixels = function(...args) {
+      const result = read.apply(this,args)
+      const [,,w,h,format,type,pixels] = args
+      if (firstPaint===null && this.canvas.closest('.pixel-cat') &&
+          format===this.RGBA && type===this.UNSIGNED_BYTE && pixels instanceof Uint8Array) {
+        let ink=0
+        for (let i=0;i<w*h*4;i+=4) if (pixels[i+3]>144 && pixels[i]>21) ink++
+        if (ink>Math.max(64,w*h*.018)) {
+          firstPaint=stamp()
+          log("paint webgl2",firstPaint,"ms, samples",ink)
+        }
+      }
+      return result
+    }
     const extension = gl.getExtension("WEBGL_debug_renderer_info")
     log("renderer",extension ? gl.getParameter(extension.UNMASKED_RENDERER_WEBGL) : "unknown",
       gl.getContextAttributes(),"samples",gl.getParameter(gl.MAX_SAMPLES))

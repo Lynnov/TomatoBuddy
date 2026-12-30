@@ -1,3 +1,4 @@
+import { companionGroom } from './breedFur';
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping } from 'three';
 
 // A tileable set of four narrow, combed fibre fields. Their axes are 45°
@@ -47,9 +48,20 @@ export function fibers() {
 export const groomVertex = `
   #if defined(TORSO)
     uniform vec3 spine, shoulderL, shoulderR, footL, footR;
+    #ifdef BREED
+      uniform float seated;
+    #endif
   #elif defined(TAIL)
     attribute vec3 comb;
   #endif
+  #if defined(PORTRAIT) && defined(BREED)
+    uniform vec4 orbit;
+    uniform float tilt;
+  #endif
+  #ifdef BREED
+    ${companionGroom}
+    vec3 lay(vec3 p, vec3 n, out float density) {return style(p,n,density);}
+  #else
   vec3 lay(vec3 p, vec3 n, out float density) {
     vec3 brush;
     float lengthAlong, lift;
@@ -64,14 +76,23 @@ export const groomVertex = `
       brush = mix(nape,face,front);
       // The eyelid, lip and nose retain a narrow line of bare skin.
       vec2 q=vec2(abs(p.x),p.y);
-      float eye = length((q-vec2(67.,-13.))*vec2(1.,1.043));
+      #ifdef PUDDING
+        float eye=length((q-vec2(79.,-13.))*vec2(1.,1.043));
+      #else
+        float eye=length((q-vec2(67.,-13.))*vec2(1.,1.043));
+      #endif
       float nose = length((q-vec2(0.,-49.))*vec2(.72,1.));
       float lip = max(abs(p.y+70.+.72*q.x)-1.,q.x-23.);
       float wet = min(smoothstep(34.4,41.,eye),smoothstep(10.,19.,nose));
       wet *= smoothstep(.2,7.4,min(lip,max(q.x,-69.-p.y)));
       density = mix(1.,wet,smoothstep(49.,92.,p.z));
       float fold = length((q-vec2(145.,52.))*vec2(.039,.062));
-      density *= mix(.03,1.,smoothstep(.43,1.19,fold));
+      #ifdef PUDDING
+        float smile=abs(q.y+78.+.451*q.x-.0118*q.x*q.x);
+        density*=mix(1.,smoothstep(.71,6.2,max(smile,q.x-51.)),smoothstep(84.,123.,p.z));
+      #else
+        density *= mix(.03,1.,smoothstep(.43,1.19,fold));
+      #endif
       // The down under the jaw is a continuation of the long chest fur.
       float ruff = 1.-smoothstep(-140.,-98.,p.y);
       lengthAlong = mix(3.75,6.18,cheek)*(.56+.44*smoothstep(18.,87.,length(p.xy)))+5.4*ruff;
@@ -80,8 +101,15 @@ export const groomVertex = `
       brush = vec3(.48+.006*p.x,-.80-.005*p.y,.25+.012*p.z);
       density = (.15+.85*smoothstep(.622,.776,color.g/max(color.r,.01))) *
         (1.-.76*smoothstep(.53,.72,uv.y));
-      lengthAlong = 4.13;
-      lift = 2.32;
+      #ifdef PUDDING
+        brush=vec3(.008*p.x,-1.24,.124+.007*p.z);
+        density=.94;
+        lengthAlong=7.63;
+        lift=3.37;
+      #else
+        lengthAlong=4.13;
+        lift=2.32;
+      #endif
     #elif defined(TORSO)
       vec3 q = p/170.;
       bool left = q.x<0.;
@@ -100,7 +128,7 @@ export const groomVertex = `
       brush = comb+vec3(.56,-.73,0.)*smoothstep(.69,.96,abs(comb.z));
       lengthAlong = 5.4;
       lift = 3.52;
-      density = smoothstep(.001,.058,p.y/170.);
+      density *= smoothstep(.001,.058,p.y/170.);
     #endif
     vec3 waves = sin(p.zxy*.091+p.yzx*.054)+.67*sin(p.yzx*.24+p*.168);
     brush += .12*waves;
@@ -108,6 +136,7 @@ export const groomVertex = `
     tangent /= max(.38,length(tangent));
     return density*(tangent*lengthAlong+n*lift)*(1.+.093*waves.x+.054*waves.z);
   }
+  #endif
 `;
 
 export const groomFragment = `
@@ -126,7 +155,11 @@ export const groomFragment = `
     weights /= sqrt(max(dot(weights,weights),.0001));
     // Bend neighbouring fibres together, then separate just their fine tips.
     vec3 waves = sin(p.zxy*.113+p*.056)+.48*sin(p.yzx*.199-p*.076);
-    vec3 fiber = (p + 1.62*waves + .55*sin(p*.437+p.zxy*.29))*.00395;
+    #ifdef BREED
+      vec3 fiber=(p+.962*waves+.272*sin(p*.317+p.zxy*.246))*.00207;
+    #else
+      vec3 fiber = (p + 1.62*waves + .55*sin(p*.437+p.zxy*.29))*.00395;
+    #endif
     float grain = field(fiber.zy,tangent.zy)*weights.x +
       field(fiber.xz,tangent.xz)*weights.y + field(fiber.xy,tangent.xy)*weights.z;
     float loose = texture2D(flock,(p.xy+vec2(.733,-.51)*p.z)*.00571).b-.5;
