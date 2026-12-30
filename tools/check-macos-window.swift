@@ -325,33 +325,68 @@ func checkSingleInstance(_ app: NSRunningApplication, _ windowID: Int, _ path: U
         }
         return false
     }
+    // Test the actual WindowServer state. NSRunningApplication.isHidden
+    // can lag in a command-line process without an AppKit event loop.
     func originalOnScreen() -> Bool {
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                  kCGNullWindowID) as? [[String: Any]] ?? []
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                       kCGNullWindowID) as? [[String: Any]] else {
+            stop("Cannot read the list of visible windows")
+        }
         return windows.contains {
             ($0[kCGWindowOwnerPID as String] as? Int) == Int(app.processIdentifier)
                 && ($0[kCGWindowNumber as String] as? Int) == windowID
         }
     }
-    func hideOriginal() {
-        guard app.hide(), eventually({ app.isHidden && !originalOnScreen() }) else {
-            stop("Could not hide the test timer before reopening it")
+    func state(_ label: String) {
+        print("[reopen] \(label) PID \(app.processIdentifier) window \(windowID) onScreen=\(originalOnScreen()) hidden=\(app.isHidden) active=\(app.isActive)")
+    }
+    func hideOriginal(_ label: String) {
+        guard !app.isTerminated, originalOnScreen() else { stop("No timer to hide for \(label)") }
+        let requested = app.hide()
+        state("\(label) hide returned \(requested)")
+        func offScreen() -> Bool {
+            guard !originalOnScreen() else { return false }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+            return !app.isTerminated && !originalOnScreen()
         }
+        if !eventually(offScreen) {
+            // Some hosted sessions decline hide from a background command.
+            // Only address our own verified app and only with existing access.
+            let env = ProcessInfo.processInfo.environment
+            guard env["GITHUB_REPOSITORY"] == "Lynnov/TomatoBuddy",
+                  env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-hosted",
+                  app.bundleIdentifier == "com.tomatobuddy.desktop", !app.isTerminated,
+                  AXIsProcessTrusted() else {
+                stop("Could not hide the test timer for \(label)")
+            }
+            let target = AXUIElementCreateApplication(app.processIdentifier)
+            let result = AXUIElementSetAttributeValue(target, "AXHidden" as CFString, kCFBooleanTrue)
+            state("\(label) AXHidden returned \(result.rawValue)")
+            guard eventually(offScreen) else {
+                state("\(label) hide timeout")
+                stop("Could not take the original timer off screen before \(label)")
+            }
+        }
+        state("\(label) confirmed off screen")
     }
 
-    hideOriginal()
+    hideOriginal("Finder")
     let reopen = NSWorkspace.OpenConfiguration()
     reopen.createsNewApplicationInstance = false
+    reopen.activates = true
     var reopenedPID: pid_t?
     NSWorkspace.shared.openApplication(at: path, configuration: reopen) { running, error in
         if let error = error { stop("Reopen failed: \(error)") }
         reopenedPID = running?.processIdentifier
     }
-    guard eventually({ reopenedPID == app.processIdentifier && !app.isHidden && originalOnScreen() }) else {
+    guard eventually({ reopenedPID == app.processIdentifier && originalOnScreen() }) else {
+        state("Finder timeout")
         stop("Finder-style reopen did not restore the same timer")
     }
 
-    hideOriginal()
+    RunLoop.current.run(until: Date().addingTimeInterval(0.75))
+    state("Finder restored")
+    hideOriginal("direct launch")
     let second = Process()
     second.executableURL = Bundle(url: path)?.executableURL
     do { try second.run() } catch { stop("Second launch failed: \(error)") }
@@ -359,9 +394,11 @@ func checkSingleInstance(_ app: NSRunningApplication, _ windowID: Int, _ path: U
         if second.isRunning { second.terminate() }
         stop("A duplicate timer process kept running")
     }
-    guard second.terminationStatus == 0, eventually({ !app.isHidden && originalOnScreen() }) else {
+    guard second.terminationStatus == 0, eventually(originalOnScreen) else {
+        state("second process exited with \(second.terminationStatus)")
         stop("The second launch did not wake the original timer")
     }
+    state("direct launch restored")
     print("PASS: both launches restored PID \(app.processIdentifier), window \(windowID)")
 }
 
