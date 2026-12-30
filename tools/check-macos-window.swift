@@ -148,27 +148,36 @@ func sampleActions(_ app: NSRunningApplication, _ windowID: Int, useKit: Bool) {
         let status = AXUIElementCopyElementAtPosition(host, Float(point.x), Float(point.y), &hit)
         print("[native actions] App hit test: \(status.rawValue), active=\(app.isActive)")
         pause(0.25)
-        let windows = (attribute(host,"AXWindows") as? [AXUIElement]) ?? []
-        var search = windows.isEmpty ? children(host) : windows
+        // The first accessibility query can bring up just the title bar.
+        // Wait for the WebContent process to expose its controls. Retry only
+        // discovery, never a successful toggle.
+        let deadline = Date().addingTimeInterval(4)
         var roles: [String:Int] = [:]
-        var next = 0
-        while next < search.count && next < 220 {
-            let node = search[next]
-            next += 1
-            guard let role = attribute(node, "AXRole") as? String else { continue }
-            roles[role,default:0] += 1
-            let nested = children(node)
-            if ["AXButton","AXCheckBox","AXSwitch","AXToggle","AXRadioButton"].contains(role) {
-                let names = labels(node) + nested.flatMap { labels($0) }
-                if names.contains(label) {
-                    guard !app.isTerminated, ownWindow(windowID,380)?.contains(point) == true else { return false }
-                    let result = AXUIElementPerformAction(node, "AXPress" as CFString)
-                    print("[native actions] Named control \(label) \(role) press: \(result.rawValue)")
-                    return result == .success
+        repeat {
+            guard !app.isTerminated else { return false }
+            let windows = (attribute(host,"AXWindows") as? [AXUIElement]) ?? []
+            var search = windows.isEmpty ? children(host) : windows
+            roles.removeAll()
+            var next = 0
+            while next < search.count && next < 220 {
+                let node = search[next]
+                next += 1
+                guard let role = attribute(node, "AXRole") as? String else { continue }
+                roles[role,default:0] += 1
+                let nested = children(node)
+                if ["AXButton","AXCheckBox","AXSwitch","AXToggle","AXRadioButton"].contains(role) {
+                    let names = labels(node) + nested.flatMap { labels($0) }
+                    if names.contains(label) {
+                        guard !app.isTerminated, ownWindow(windowID,380)?.contains(point) == true else { return false }
+                        let result = AXUIElementPerformAction(node, "AXPress" as CFString)
+                        print("[native actions] Named control \(label) \(role) press: \(result.rawValue)")
+                        return result == .success
+                    }
                 }
+                search.append(contentsOf: nested.prefix(220))
             }
-            search.append(contentsOf: nested.prefix(220))
-        }
+            pause(0.2)
+        } while Date() < deadline
         print("[native actions] No \(label) button. Window controls by role: \(roles)")
         return false
     }
@@ -325,8 +334,8 @@ func checkSingleInstance(_ app: NSRunningApplication, _ windowID: Int, _ path: U
         }
         return false
     }
-    // Test the actual WindowServer state. NSRunningApplication.isHidden
-    // can lag in a command-line process without an AppKit event loop.
+    // hide() can return false before the app has processed the request.
+    // Require both the app and WindowServer to confirm each transition.
     func originalOnScreen() -> Bool {
         guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                        kCGNullWindowID) as? [[String: Any]] else {
@@ -347,25 +356,11 @@ func checkSingleInstance(_ app: NSRunningApplication, _ windowID: Int, _ path: U
         func offScreen() -> Bool {
             guard !originalOnScreen() else { return false }
             RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-            return !app.isTerminated && !originalOnScreen()
+            return !app.isTerminated && app.isHidden && !originalOnScreen()
         }
-        if !eventually(offScreen) {
-            // Some hosted sessions decline hide from a background command.
-            // Only address our own verified app and only with existing access.
-            let env = ProcessInfo.processInfo.environment
-            guard env["GITHUB_REPOSITORY"] == "Lynnov/TomatoBuddy",
-                  env["GITHUB_ACTIONS"] == "true", env["RUNNER_ENVIRONMENT"] == "github-hosted",
-                  app.bundleIdentifier == "com.tomatobuddy.desktop", !app.isTerminated,
-                  AXIsProcessTrusted() else {
-                stop("Could not hide the test timer for \(label)")
-            }
-            let target = AXUIElementCreateApplication(app.processIdentifier)
-            let result = AXUIElementSetAttributeValue(target, "AXHidden" as CFString, kCFBooleanTrue)
-            state("\(label) AXHidden returned \(result.rawValue)")
-            guard eventually(offScreen) else {
-                state("\(label) hide timeout")
-                stop("Could not take the original timer off screen before \(label)")
-            }
+        guard eventually(offScreen) else {
+            state("\(label) hide timeout")
+            stop("Could not hide the test timer for \(label)")
         }
         state("\(label) confirmed off screen")
     }
@@ -379,7 +374,7 @@ func checkSingleInstance(_ app: NSRunningApplication, _ windowID: Int, _ path: U
         if let error = error { stop("Reopen failed: \(error)") }
         reopenedPID = running?.processIdentifier
     }
-    guard eventually({ reopenedPID == app.processIdentifier && originalOnScreen() }) else {
+    guard eventually({ reopenedPID == app.processIdentifier && !app.isHidden && originalOnScreen() }) else {
         state("Finder timeout")
         stop("Finder-style reopen did not restore the same timer")
     }
@@ -394,7 +389,7 @@ func checkSingleInstance(_ app: NSRunningApplication, _ windowID: Int, _ path: U
         if second.isRunning { second.terminate() }
         stop("A duplicate timer process kept running")
     }
-    guard second.terminationStatus == 0, eventually(originalOnScreen) else {
+    guard second.terminationStatus == 0, eventually({ !app.isHidden && originalOnScreen() }) else {
         state("second process exited with \(second.terminationStatus)")
         stop("The second launch did not wake the original timer")
     }
